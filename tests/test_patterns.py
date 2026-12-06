@@ -1,0 +1,59 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from passledger.patterns import declared, matcher, select
+
+SOURCE = """<?php
+// covers: src/a.php
+#   covers: re:^vars/.*\\.yml$
+-- covers: db/schema.sql
+; covers: conf.ini
+ * covers: lib/*.js
+{# covers: templates/x.j2 #}
+<!-- covers: docs/**/*.md -->
+$text = "no covers: here";
+"""
+
+
+class GlobTest(unittest.TestCase):
+    def test_star_stays_in_one_directory(self):
+        self.assertTrue(matcher("roles/*/tests").search("roles/a/tests"))
+        self.assertFalse(matcher("roles/*/tests").search("roles/a/b/tests"))
+
+    def test_double_star_crosses_directories(self):
+        self.assertTrue(matcher("tests/**/test_*.py").search("tests/test_a.py"))
+        self.assertTrue(matcher("tests/**/test_*.py").search("tests/x/y/test_a.py"))
+
+    def test_glob_is_anchored_at_both_ends(self):
+        self.assertFalse(matcher("a.py").search("x/a.py"))
+        self.assertFalse(matcher("a.py").search("a.pyc"))
+
+    def test_re_prefix_is_a_regular_expression(self):
+        self.assertTrue(matcher(r"re:^docs/.*\.md$").search("docs/a/b.md"))
+        self.assertFalse(matcher(r"re:^docs/.*\.md$").search("src/b.md"))
+
+    def test_select_sorts_and_filters(self):
+        self.assertEqual(select(["*.md", "re:^b"], ["c.md", "b.txt", "a.py"]), ["b.txt", "c.md"])
+
+
+class DeclaredTest(unittest.TestCase):
+    def test_every_comment_prefix_and_no_closer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "XTest.php"
+            path.write_text(SOURCE, encoding="utf-8")
+            self.assertEqual(
+                declared(path),
+                [
+                    "src/a.php",
+                    r"re:^vars/.*\.yml$",
+                    "db/schema.sql",
+                    "conf.ini",
+                    "lib/*.js",
+                    "templates/x.j2",
+                    "docs/**/*.md",
+                ],
+            )
+
+    def test_missing_file_declares_nothing(self):
+        self.assertEqual(declared(Path("/nonexistent/test_x.py")), [])

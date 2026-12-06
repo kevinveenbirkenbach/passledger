@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import os
+import re
+import string
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+LEDGER_ENV = "PASSLEDGER_DB"
+
+
+class _NameFormatter(string.Formatter):
+    def format_field(self, value: object, format_spec: str) -> str:
+        text = str(value)
+        if format_spec == "snake":
+            return text.replace("-", "_")
+        if format_spec == "pascal":
+            return "".join(part.capitalize() for part in re.split(r"[_\-.]", text) if part)
+        return super().format_field(value, format_spec)
+
+
+_FORMATTER = _NameFormatter()
+
+
+@dataclass(frozen=True)
+class Rule:
+    pattern: re.Pattern[str]
+    templates: tuple[str, ...]
+
+    def expand(self, path: str) -> tuple[str, ...]:
+        """
+        Args:
+            path: a repository-relative path.
+
+        Returns:
+            The templates filled with the named groups of the pattern's match,
+            or nothing when the pattern does not match. A field may carry
+            `:snake` (dashes become underscores) or `:pascal` (PascalCase from
+            `_`, `-` and `.` separated words).
+        """
+        match = self.pattern.search(path)
+        if not match:
+            return ()
+        return tuple(_FORMATTER.format(template, **match.groupdict()) for template in self.templates)
+
+
+@dataclass(frozen=True)
+class Config:
+    root: Path
+    ledger: Path
+    suites: dict[str, tuple[str, ...]]
+    mirrors: tuple[Rule, ...]
+    defaults: tuple[Rule, ...]
+    global_inputs: tuple[str, ...]
+    salt_env: tuple[str, ...]
+    python_roots: tuple[str, ...]
+    base: str | None
+    base_proof: str | None
+    exempt: re.Pattern[str] | None
+    baseline: Path | None
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _strings(table: dict, key: str) -> tuple[str, ...]:
+    value = table.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"[tool.passledger] {key} must be a list of strings")
+    return tuple(value)
+
+
+def _table(root: Path) -> dict:
+    pyproject = root / "pyproject.toml"
+    if not pyproject.is_file():
+        return {}
+    return tomllib.loads(pyproject.read_text(encoding="utf-8")).get("tool", {}).get("passledger", {})
+
+
+def _suites(table: dict) -> dict[str, tuple[str, ...]]:
+    suites = {}
+    for suite in table.get("suite", []):
+        name = suite.get("name")
+        if not isinstance(name, str):
+            raise ConfigError("[[tool.passledger.suite]] needs a name")
+        suites[name] = _strings(suite, "tests")
+    return suites
+
+
+def _rules(table: dict, kind: str, pattern_key: str, templates_key: str) -> tuple[Rule, ...]:
+    rules = []
+    for raw in table.get(kind, []):
+        try:
+            templates = raw[templates_key]
+            if isinstance(templates, str):
+                templates = [templates]
+            if not templates or not all(isinstance(t, str) for t in templates):
+                raise ConfigError(f"{templates_key} must be a string or a non-empty list of strings")
+            rules.append(Rule(re.compile(raw[pattern_key]), tuple(templates)))
+        except (KeyError, re.error, ConfigError) as exc:
+            raise ConfigError(f"[[tool.passledger.{kind}]] {raw!r}: {exc}") from exc
+    return tuple(rules)
+
+
+def _ledger(table: dict, root: Path) -> Path:
+    configured = os.environ.get(LEDGER_ENV) or table.get("ledger")
+    if configured:
+        path = Path(configured)
+        return path if path.is_absolute() else root / path
+    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(cache) / "passledger" / "ledger.sqlite3"
+
+
+def _exempt(table: dict) -> re.Pattern[str] | None:
+    if not table.get("exempt"):
+        return None
+    try:
+        return re.compile(table["exempt"])
+    except re.error as exc:
+        raise ConfigError(f"[tool.passledger] exempt: {exc}") from exc
+
+
+def load(root: Path) -> Config:
+    """
+    Args:
+        root: the repository root holding `pyproject.toml`.
+
+    Returns:
+        The `[tool.passledger]` table as a Config; `PASSLEDGER_DB` overrides its ledger path.
+    """
+    table = _table(root)
+    baseline = table.get("baseline")
+    return Config(
+        root=root,
+        ledger=_ledger(table, root),
+        suites=_suites(table),
+        mirrors=_rules(table, "mirror", "source", "test"),
+        defaults=_rules(table, "default", "test", "inputs"),
+        global_inputs=_strings(table, "global"),
+        salt_env=_strings(table, "salt-env"),
+        python_roots=_strings(table, "python-roots") or (".",),  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
+        base=table.get("base"),
+        base_proof=table.get("base-proof"),
+        exempt=_exempt(table),
+        baseline=root / baseline if baseline else None,
+    )

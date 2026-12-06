@@ -1,0 +1,162 @@
+import json
+import unittest
+
+from tests.repo import CONFIG, Repo
+
+FILES = {
+    "conftest.py": "",
+    "src/calc.py": "def add(a, b):\n    return a + b\n",
+    "src/util/__init__.py": "",
+    "src/util/helper.py": "VALUE = 1\n",
+    "data/a.yml": "a: 1\n",
+    "tests/test_calc.py": "from src.util.helper import VALUE\n",
+    "tests/test_other.py": "# covers: data/*.yml\n",
+    "tests/XTest.php": "<?php\n// covers: src/calc.py\n",
+}
+ALL = ["tests/XTest.php", "tests/test_calc.py", "tests/test_other.py"]
+
+
+class SelectRecordTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo(FILES, CONFIG)
+
+    def tearDown(self):
+        self.repo.close()
+
+    def pass_all(self):
+        plan = self.repo.root / "build" / "plan.json"
+        selected = self.repo.select("--plan", str(plan))
+        report = self.repo.junit("unit.xml", dict.fromkeys(selected, True))
+        code, _, _ = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(code, 0)
+
+    def test_first_run_selects_every_test(self):
+        self.assertEqual(self.repo.select(), ALL)
+
+    def test_unchanged_rerun_selects_nothing(self):
+        self.pass_all()
+        self.assertEqual(self.repo.select(), [])
+
+    def test_import_closure_change_selects_its_test(self):
+        self.pass_all()
+        self.repo.write({"src/util/helper.py": "VALUE = 2\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
+
+    def test_covers_glob_change_selects_its_test(self):
+        self.pass_all()
+        self.repo.write({"data/a.yml": "a: 2\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_other.py"])
+
+    def test_mirrored_source_change_selects_its_test(self):
+        self.pass_all()
+        self.repo.write({"src/calc.py": "def add(a, b):\n    return b + a\n"})
+        self.assertEqual(self.repo.select(), ["tests/XTest.php", "tests/test_calc.py"])
+
+    def test_untracked_covered_file_selects_its_test(self):
+        self.pass_all()
+        self.repo.write({"data/b.yml": "b: 1\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_other.py"])
+
+    def test_global_input_change_selects_every_test(self):
+        self.pass_all()
+        self.repo.write({"conftest.py": "import os\n"})
+        self.assertEqual(self.repo.select(), ALL)
+
+    def test_failed_test_is_selected_again(self):
+        plan = self.repo.root / "build" / "plan.json"
+        self.repo.select("--plan", str(plan))
+        cases = dict.fromkeys(ALL, True) | {"tests/test_calc.py": False}
+        report = self.repo.junit("unit.xml", cases)
+        self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
+
+    def test_record_without_plan_recomputes_fingerprints(self):
+        report = self.repo.junit("unit.xml", dict.fromkeys(ALL, True))
+        code, _, err = self.repo.run("record", "--suite", "unit", str(report))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.repo.select(), [])
+
+    def test_fingerprint_survives_a_checkout_round_trip(self):
+        self.pass_all()
+        self.repo.git("checkout", "-q", "-b", "other")
+        self.repo.write({"data/a.yml": "a: 3\n"})
+        self.repo.commit("other")
+        self.repo.git("checkout", "-q", "main")
+        self.assertEqual(self.repo.select(), [])
+
+    def test_all_selects_every_test_despite_passes(self):
+        self.pass_all()
+        self.assertEqual(self.repo.select("--all"), ALL)
+
+    def test_scope_limits_the_suite(self):
+        self.assertEqual(self.repo.select("tests/test_other.py"), ["tests/test_other.py"])
+
+    def test_unknown_suite_exits_2(self):
+        code, _, err = self.repo.run("select", "--suite", "nope")
+        self.assertEqual(code, 2)
+        self.assertIn("unknown suite", err)
+
+    def test_durations_reports_the_last_pass(self):
+        self.pass_all()
+        _, out, _ = self.repo.run("durations", "tests/test_calc.py")
+        self.assertEqual(json.loads(out), {"tests/test_calc.py": 0.5})
+
+    def test_prune_removes_old_rows(self):
+        self.pass_all()
+        code, _, err = self.repo.run("prune", "--older-than", "0s")
+        self.assertEqual(code, 0)
+        self.assertIn("pruned 3 rows", err)
+        self.assertEqual(self.repo.select(), ALL)
+
+
+class BaseProofTest(unittest.TestCase):
+    def repo_with_proof(self, command):
+        config = CONFIG.replace("[tool.passledger]\n", f'[tool.passledger]\nbase = "main"\nbase-proof = "{command}"\n', 1)
+        repo = Repo(FILES, config)
+        repo.git("checkout", "-q", "-b", "feature")
+        repo.write({"data/a.yml": "a: 9\n"})
+        self.addCleanup(repo.close)
+        return repo
+
+    def test_green_base_proves_unchanged_tests(self):
+        self.assertEqual(self.repo_with_proof("true").select(), ["tests/test_other.py"])
+
+    def test_red_base_proves_nothing(self):
+        self.assertEqual(self.repo_with_proof("false").select(), ALL)
+
+    def test_proof_command_receives_the_ledger_path(self):
+        repo = self.repo_with_proof("sh -c 'test -f $(dirname $PASSLEDGER_DB)/../pyproject.toml'")
+        self.assertEqual(repo.select(), ["tests/test_other.py"])
+
+    def test_proof_command_receives_the_base_sha(self):
+        repo = self.repo_with_proof("git cat-file -e {sha}")
+        self.assertEqual(repo.select(), ["tests/test_other.py"])
+
+
+class DefaultRuleTest(unittest.TestCase):
+    def repo_with_default(self, rule, files):
+        repo = Repo(FILES | files, CONFIG + "\n[[tool.passledger.default]]\n" + rule)
+        self.addCleanup(repo.close)
+        plan = repo.root / "build" / "plan.json"
+        selected = repo.select("--plan", str(plan))
+        report = repo.junit("unit.xml", dict.fromkeys(selected, True))
+        repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        return repo
+
+    def test_default_inputs_apply_only_without_covers(self):
+        repo = self.repo_with_default("test = '^tests/'\ninputs = ['docs/**']\n", {"docs/a.md": "a\n"})
+        repo.write({"docs/a.md": "b\n"})
+        self.assertEqual(repo.select(), ["tests/test_calc.py"])
+
+    def test_default_inputs_take_the_named_groups(self):
+        rule = "test = '^tests/test_(?P<stem>[a-z]+)\\.py$'\ninputs = ['data/{stem}.yml']\n"
+        repo = self.repo_with_default(rule, {"data/calc.yml": "c: 1\n"})
+        repo.write({"data/calc.yml": "c: 2\n"})
+        self.assertEqual(repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
+
+    def test_default_without_inputs_exits_2(self):
+        repo = Repo(FILES, CONFIG + "\n[[tool.passledger.default]]\ntest = '^tests/'\ninputs = []\n")
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("non-empty list", err)

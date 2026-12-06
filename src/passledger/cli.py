@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+from passledger import __version__
+from passledger.config import Config, ConfigError, load
+from passledger.gitfs import toplevel, worktree_blobs
+from passledger.junit import results
+from passledger.ledger import Ledger
+from passledger.lint import covers_findings, mirror_findings
+from passledger.plan import current, plan
+
+UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def _age(value: str) -> float:
+    match = re.fullmatch(r"(\d+)([smhd])", value)
+    if not match:
+        raise argparse.ArgumentTypeError(f"{value!r} is no age such as 30d, 12h, 90m")
+    return int(match.group(1)) * UNITS[match.group(2)]
+
+
+def _select(config: Config, args: argparse.Namespace) -> int:
+    ledger = Ledger(config.ledger)
+    try:
+        selection = plan(config, ledger, args.suite, args.paths, args.all)
+    finally:
+        ledger.close()
+    if args.plan:
+        args.plan.parent.mkdir(parents=True, exist_ok=True)
+        args.plan.write_text(json.dumps(selection.selected, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    for test in sorted(selection.selected):
+        print(test)
+    print(
+        f"passledger: {args.suite}: {len(selection.selected)} of {selection.total} selected, "
+        f"{selection.cached} passed before, {selection.proven} proven by the base",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def _record(config: Config, args: argparse.Namespace) -> int:
+    if args.plan:
+        fingerprints = json.loads(args.plan.read_text(encoding="utf-8"))
+    else:
+        fingerprints = current(config, args.suite, [])[1]
+    by_file = results(args.reports, sorted(fingerprints), config.root)
+    rows = [
+        (fingerprints[path], path, args.suite, result.duration)
+        for path, result in sorted(by_file.items())
+        if result.passed and result.cases and path in fingerprints
+    ]
+    ledger = Ledger(config.ledger)
+    try:
+        written = ledger.record(rows)
+    finally:
+        ledger.close()
+    print(f"passledger: {args.suite}: recorded {written} passing of {len(by_file)} reported test files", file=sys.stderr)
+    return 0
+
+
+def _lint(config: Config, _args: argparse.Namespace) -> int:
+    files = set(worktree_blobs(config.root))
+    findings = mirror_findings(config, files) + covers_findings(config, files)
+    for finding in findings:
+        print(finding)
+    return 1 if findings else 0
+
+
+def _prune(config: Config, args: argparse.Namespace) -> int:
+    ledger = Ledger(config.ledger)
+    try:
+        removed = ledger.prune(args.older_than)
+    finally:
+        ledger.close()
+    print(f"passledger: pruned {removed} rows", file=sys.stderr)
+    return 0
+
+
+def _durations(config: Config, args: argparse.Namespace) -> int:
+    ledger = Ledger(config.ledger)
+    try:
+        print(json.dumps(ledger.durations(args.paths), indent=1, sort_keys=True))
+    finally:
+        ledger.close()
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog="passledger", description="Run only the tests whose inputs changed since they last passed.")
+    root.add_argument("--version", action="version", version=__version__)
+    root.add_argument("-C", dest="directory", type=Path, default=Path.cwd(), help="repository to work in")  # nocheck: clean.default-value -- like git -C, the working directory unless given
+    commands = root.add_subparsers(dest="command", required=True)
+
+    select = commands.add_parser("select", help="print the test files to run")
+    select.add_argument("--suite", required=True)
+    select.add_argument("--all", action="store_true", help="select every test of the suite")
+    select.add_argument("--plan", type=Path, help="write the selected files and fingerprints as JSON for record")
+    select.add_argument("paths", nargs="*", help="limit the suite to these files or directories")
+    select.set_defaults(handler=_select)
+
+    record = commands.add_parser("record", help="fold JUnit reports into the ledger")
+    record.add_argument("--suite", required=True)
+    record.add_argument("--plan", type=Path, help="the plan file select wrote for this run")
+    record.add_argument("reports", nargs="+", type=Path)
+    record.set_defaults(handler=_record)
+
+    lint = commands.add_parser("lint", help="fail untested sources and covers: values matching nothing")
+    lint.set_defaults(handler=_lint)
+
+    prune = commands.add_parser("prune", help="delete pass rows older than an age")
+    prune.add_argument("--older-than", required=True, type=_age)
+    prune.set_defaults(handler=_prune)
+
+    durations = commands.add_parser("durations", help="print the last passing duration of test files as JSON")
+    durations.add_argument("paths", nargs="+")
+    durations.set_defaults(handler=_durations)
+    return root
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        config = load(toplevel(args.directory))
+        return args.handler(config, args)
+    except (ConfigError, KeyError) as exc:
+        print(f"passledger: {exc}", file=sys.stderr)
+        return 2

@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+from passledger.config import Config
+from passledger.patterns import declared, matcher, select
+
+
+def _text(config: Config, path: str) -> str:
+    try:
+        return (config.root / path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _baseline(config: Config) -> set[str]:
+    if config.baseline is None or not config.baseline.is_file():
+        return set()
+    lines = config.baseline.read_text(encoding="utf-8").splitlines()
+    return {line.strip() for line in lines if line.strip()}
+
+
+def _exempt(config: Config, path: str) -> bool:
+    return config.exempt is not None and config.exempt.search(_text(config, path)) is not None
+
+
+def _untested(config: Config, files: set[str]) -> tuple[list[str], set[str]]:
+    findings, untested = [], set()
+    for path in sorted(files):
+        tests = [test for rule in config.mirrors for test in rule.expand(path)]
+        if not tests:
+            continue
+        if _exempt(config, path):
+            findings += [f"{path}: has the test {t} and an exemption; drop the exemption" for t in tests if t in files]
+        elif any(t not in files for t in tests):
+            untested.add(path)
+    return findings, untested
+
+
+def mirror_findings(config: Config, files: set[str]) -> list[str]:
+    """
+    Args:
+        config: the repository's configuration.
+        files: every path of the working tree.
+
+    Returns:
+        One line per source without its mirrored test that is neither exempt
+        nor in the baseline, per source carrying both a test and the
+        exemption marker, and per baseline entry that has a test by now or
+        no longer exists.
+    """
+    findings, untested = _untested(config, files)
+    baseline = _baseline(config)
+    findings += [f"{path}: no test at its mirrored path" for path in sorted(untested - baseline)]
+    findings += [
+        f"{config.baseline}: {path} is listed but has a test or no longer exists; drop the line"
+        for path in sorted(baseline - untested)
+    ]
+    return findings
+
+
+def covers_findings(config: Config, files: set[str]) -> list[str]:
+    """
+    Args:
+        config: the repository's configuration.
+        files: every path of the working tree.
+
+    Returns:
+        One line per `covers:` value of any suite's test that matches no file.
+    """
+    findings = []
+    for test in select({glob for globs in config.suites.values() for glob in globs}, files):
+        for value in declared(config.root / test):
+            pattern = matcher(value)
+            if not any(pattern.search(path) for path in files):
+                findings.append(f"{test}: covers: {value} matches no file")
+    return findings

@@ -1,6 +1,110 @@
-# passledger
+# passledger 🧾
 
-Homepage: https://github.com/kevinveenbirkenbach/passledger
+Run only the test files whose inputs changed since they last passed, in any language.
 
-## Author
+passledger never runs a test. It tells your runner which test files to run, and afterwards it reads the runner's JUnit report and remembers which of them passed, keyed by a fingerprint of everything the test depends on. A test whose fingerprint already passed is skipped; a test that failed has no record and runs again. In CI you select everything.
+
+## How a test file is fingerprinted 🔑
+
+The fingerprint is a SHA-256 over the git blob ids of:
+
+- the test file itself;
+- its **mirrored sources**, from the mirror rules of the configuration;
+- every file its **`covers:` directives** match, or, when it declares none, every file the inputs of the first matching **default rule** match;
+- for a Python test, its **static import closure** inside the repository;
+- the **global inputs** of the configuration;
+- the values of the configured **salt environment variables**, and the passledger version.
+
+Blob ids come from git: the index for unchanged files, `git hash-object` for modified and untracked ones. Modification times are never read, so a checkout, a rebase or a second worktree does not invalidate anything, and a ledger can be shared between worktrees.
+
+### The `covers:` directive
+
+A test declares what else it reads in a comment, in its own comment syntax. The value is a glob (`**` crosses directories, `*` does not) or, prefixed with `re:`, a regular expression over the repository-relative path:
+
+```python
+# covers: roles/app/vars/main.yml
+# covers: re:^docs/.*\.md$
+```
+
+```php
+// covers: src/Payment/*.php
+```
+
+Recognised prefixes are `#`, `//`, `--`, `;`, `*`, `/*`, `{#` and `<!--`.
+
+A test that reads files but declares no `covers:` would be skipped while those files change. Default rules close that gap: the first rule whose `test` expression matches the test path supplies its `inputs`, filled with the expression's named groups. A wide default such as `**` is safe and stays cheap, because a group of inputs shared by many tests is hashed once per run.
+
+## Configuration ⚙️
+
+passledger reads `[tool.passledger]` from the repository's `pyproject.toml`:
+
+```toml
+[tool.passledger]
+ledger = "/var/cache/myproject/ledger.sqlite3"
+global = ["pyproject.toml", "**/conftest.py", "tests/utils/**"]
+salt-env = ["RUNNER_IMAGE_DIGEST"]
+python-roots = ["."]
+base = "origin/main"
+base-proof = "scripts/ci-green.sh {sha}"
+exempt = 'nocheck:\s*mirrored-unit-test\b[ \t\-:]*\S.{19,}'
+baseline = "tests/untested-baseline.txt"
+
+[[tool.passledger.suite]]
+name = "unit-python"
+tests = ["tests/unit/**/test_*.py"]
+
+[[tool.passledger.mirror]]
+source = '^src/(?P<dir>(?:.*/)?)(?P<stem>(?!__init__)[^/]+)\.py$'
+test = "tests/unit/{dir}test_{stem:snake}.py"
+
+[[tool.passledger.mirror]]
+source = '^src/(?P<dir>(?:.*/)?)(?P<stem>[^/]+)\.php$'
+test = "tests/unit/{dir}{stem:pascal}Test.php"
+
+[[tool.passledger.default]]
+test = '^tests/unit/plugins/(?P<plugin>[^/]+)/'
+inputs = ["plugins/{plugin}/**"]
+
+[[tool.passledger.default]]
+test = '^tests/'
+inputs = ["**"]
+```
+
+| Key | Meaning |
+|---|---|
+| `ledger` | SQLite file of the passes; `PASSLEDGER_DB` overrides it; default `$XDG_CACHE_HOME/passledger/ledger.sqlite3` |
+| `global` | globs whose files enter every fingerprint |
+| `salt-env` | environment variables whose values enter every fingerprint |
+| `python-roots` | directories absolute Python imports resolve from |
+| `base`, `base-proof` | a test whose fingerprint equals the one at `base` is skipped when `base-proof`, with `{sha}` replaced by the base commit, exits 0; it runs without a shell and sees the ledger path in `PASSLEDGER_DB` |
+| `exempt` | regular expression; a source whose text matches it is exempt from the mirror duty of `lint` |
+| `baseline` | file listing sources allowed to lack their mirrored test; it may only shrink |
+| `suite` | named sets of test globs |
+| `mirror` | a regular expression with named groups over source paths, and the test path they map to; a field may carry `:snake` (dashes become underscores) or `:pascal` (PascalCase) |
+| `default` | a regular expression with named groups over test paths, and the globs that are the inputs of a matching test without `covers:`; the first matching rule wins |
+
+## Usage 🚀
+
+```bash
+passledger select --suite unit-python --plan build/plan.json > build/selected.txt
+pytest $(cat build/selected.txt) --junitxml build/unit.xml
+passledger record --suite unit-python --plan build/plan.json build/unit.xml
+```
+
+| Command | Does |
+|---|---|
+| `select --suite S [--all] [--plan F] [PATH...]` | prints the test files to run; `--all` selects every test, `PATH` limits the suite |
+| `record --suite S [--plan F] REPORT...` | records a pass for every test file whose cases all passed; a failed, errored or skipped case records nothing |
+| `lint` | fails a source without its mirrored test, an exemption beside a test, a stale baseline line, and a `covers:` value matching no file |
+| `prune --older-than 30d` | deletes old pass rows |
+| `durations PATH...` | prints the last passing duration of test files as JSON |
+
+JUnit test cases are assigned to a file by their `file` attribute or their suite's, and otherwise by a `classname` that starts with the dotted path of a planned test file.
+
+## License 📄
+
+MIT, see [LICENSE](LICENSE).
+
+## Author ✍️
+
 Kevin Veen-Birkenbach <kevin@veen.world>

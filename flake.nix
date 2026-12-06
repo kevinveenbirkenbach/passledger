@@ -2,10 +2,19 @@
   description = "passledger";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   outputs = { self, nixpkgs }:
-  let system = "x86_64-linux"; pkgs = import nixpkgs { inherit system; };
+  let
+    system = "x86_64-linux";
+    pkgs = import nixpkgs { inherit system; };
   in {
+    packages.${system}.default = pkgs.python3Packages.buildPythonApplication {
+      pname = "passledger";
+      version = "0.1.0";
+      pyproject = true;
+      src = ./.;
+      build-system = [ pkgs.python3Packages.setuptools ];
+    };
     devShells.${system}.default = pkgs.mkShell {
-      packages = with pkgs; [ python312 python312Packages.pytest python312Packages.ruff ];
+      packages = [ pkgs.python3 pkgs.ruff pkgs.git ];
     };
   };
 }

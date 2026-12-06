@@ -1,0 +1,66 @@
+import unittest
+
+from tests.repo import CONFIG, Repo
+
+MIRROR = CONFIG.replace("(?P<stem>[^/]+)", "(?P<stem>(?!__init__)[^/]+)")
+
+
+class LintTest(unittest.TestCase):
+    def lint(self, files, config):
+        repo = Repo(files, config)
+        self.addCleanup(repo.close)
+        code, out, _ = repo.run("lint")
+        return code, out.splitlines()
+
+    def test_clean_tree_passes(self):
+        code, out = self.lint({"src/a.py": "", "src/pkg/__init__.py": "", "tests/test_a.py": ""}, MIRROR)
+        self.assertEqual((code, out), (0, []))
+
+    def test_untested_source_fails(self):
+        code, out = self.lint({"src/a.py": ""}, MIRROR)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["src/a.py: no test at its mirrored path"])
+
+    def test_exempt_source_passes(self):
+        code, _ = self.lint({"src/a.py": "# nocheck: mirrored-unit-test - live console only\n"}, MIRROR)
+        self.assertEqual(code, 0)
+
+    def test_exemption_without_rationale_does_not_exempt(self):
+        code, out = self.lint({"src/a.py": "# nocheck: mirrored-unit-test\n"}, MIRROR)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["src/a.py: no test at its mirrored path"])
+
+    def test_pascal_and_snake_name_the_mirrored_test(self):
+        config = MIRROR + (
+            "\n[[tool.passledger.mirror]]\n"
+            "source = '^lib/(?P<stem>[^/]+)\\.php$'\n"
+            'test = "tests/{stem:pascal}Test.php"\n'
+            "\n[[tool.passledger.mirror]]\n"
+            "source = '^bin/(?P<stem>[^/]+)\\.py$'\n"
+            'test = "tests/test_{stem:snake}.py"\n'
+        )
+        files = {"lib/realign_admin-password.php": "", "tests/RealignAdminPasswordTest.php": ""}
+        files |= {"bin/pull-host.py": "", "tests/test_pull_host.py": ""}
+        self.assertEqual(self.lint(files, config), (0, []))
+
+    def test_exemption_beside_a_test_fails(self):
+        code, out = self.lint({"src/a.py": "# nocheck: mirrored-unit-test - live console only\n", "tests/test_a.py": ""}, MIRROR)
+        self.assertEqual(code, 1)
+        self.assertIn("drop the exemption", out[0])
+
+    def test_dangling_covers_fails(self):
+        code, out = self.lint({"tests/test_x.py": "# covers: nowhere/*.yml\n"}, MIRROR)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["tests/test_x.py: covers: nowhere/*.yml matches no file"])
+
+    def test_baseline_tolerates_listed_gaps_only(self):
+        config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)
+        code, out = self.lint({"src/a.py": "", "src/b.py": "", "baseline.txt": "src/a.py\n"}, config)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, ["src/b.py: no test at its mirrored path"])
+
+    def test_stale_baseline_entry_fails(self):
+        config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)
+        code, out = self.lint({"src/a.py": "", "tests/test_a.py": "", "baseline.txt": "src/a.py\n"}, config)
+        self.assertEqual(code, 1)
+        self.assertIn("src/a.py is listed but has a test", out[0])

@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from collections.abc import Iterable
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS passes (
+    fingerprint TEXT PRIMARY KEY,
+    test_path   TEXT NOT NULL,
+    suite       TEXT NOT NULL,
+    passed_at   REAL NOT NULL,
+    duration_s  REAL NOT NULL
+)
+"""
+
+
+class Ledger:
+    """
+    Args:
+        path: the SQLite file; its directory is created on first use.
+    """
+
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=60)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute(SCHEMA)
+
+    def close(self) -> None:
+        self.db.close()
+
+    def passed(self, fingerprints: Iterable[str]) -> set[str]:
+        rows = self.db.execute(
+            "SELECT fingerprint FROM passes WHERE fingerprint IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(set(fingerprints))),),
+        )
+        return {row[0] for row in rows}
+
+    def record(self, rows: Iterable[tuple[str, str, str, float]]) -> int:
+        """
+        Args:
+            rows: (fingerprint, test path, suite, duration in seconds) per passed test file.
+
+        Returns:
+            The number of rows written.
+        """
+        now = time.time()
+        with self.db:
+            cursor = self.db.executemany(
+                "INSERT OR REPLACE INTO passes VALUES (?, ?, ?, ?, ?)",
+                [(fp, path, suite, now, duration) for fp, path, suite, duration in rows],
+            )
+        return cursor.rowcount
+
+    def durations(self, paths: Iterable[str]) -> dict[str, float]:
+        result = {}
+        for path in set(paths):
+            row = self.db.execute(
+                "SELECT duration_s FROM passes WHERE test_path = ? ORDER BY passed_at DESC LIMIT 1", (path,)
+            ).fetchone()
+            if row:
+                result[path] = row[0]
+        return result
+
+    def prune(self, older_than_s: float) -> int:
+        with self.db:
+            cursor = self.db.execute("DELETE FROM passes WHERE passed_at < ?", (time.time() - older_than_s,))
+        return cursor.rowcount

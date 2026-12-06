@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+from dataclasses import dataclass, field
+
+from passledger.config import LEDGER_ENV, Config
+from passledger.fingerprint import Fingerprinter, Inputs
+from passledger.gitfs import commit_blobs, rev, worktree_blobs
+from passledger.ledger import Ledger
+from passledger.patterns import select
+
+
+@dataclass
+class Selection:
+    selected: dict[str, str] = field(default_factory=dict)
+    cached: int = 0
+    proven: int = 0
+    total: int = 0
+
+
+def candidates(config: Config, suite: str, files: set[str], scope: list[str]) -> list[str]:
+    """
+    Args:
+        config: the repository's configuration.
+        suite: a suite name of `[[tool.passledger.suite]]`.
+        files: every path of the working tree.
+        scope: paths or directories the caller limits the run to; empty means all.
+
+    Returns:
+        The suite's test files inside the scope, sorted.
+    """
+    if suite not in config.suites:
+        raise KeyError(f"unknown suite {suite!r}; configured: {sorted(config.suites)}")
+    tests = select(config.suites[suite], files)
+    if not scope:
+        return tests
+    prefixes = [s.rstrip("/") for s in scope]
+    return [t for t in tests if any(t == p or t.startswith(p + "/") for p in prefixes)]
+
+
+def current(config: Config, suite: str, scope: list[str]) -> tuple[Inputs, dict[str, str]]:
+    """
+    Args:
+        config: the repository's configuration.
+        suite: the suite to fingerprint.
+        scope: paths the run is limited to; empty means the whole suite.
+
+    Returns:
+        The working tree's inputs and the fingerprint of every candidate test.
+    """
+    blobs = worktree_blobs(config.root)
+    inputs = Inputs(config, set(blobs))
+    fingerprinter = Fingerprinter(inputs, blobs, config.salt_env)
+    return inputs, {test: fingerprinter.of(test) for test in candidates(config, suite, inputs.files, scope)}
+
+
+def _base(config: Config, inputs: Inputs) -> Fingerprinter | None:
+    sha = rev(config.root, config.base) if config.base else None
+    if not sha or not config.base_proof:
+        return None
+    argv = [token.replace("{sha}", sha) for token in shlex.split(config.base_proof)]
+    env = {**os.environ, LEDGER_ENV: str(config.ledger)}
+    if subprocess.run(argv, cwd=config.root, env=env, check=False).returncode != 0:
+        return None
+    return Fingerprinter(inputs, commit_blobs(config.root, sha), config.salt_env)
+
+
+def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: bool) -> Selection:
+    """
+    Args:
+        config: the repository's configuration.
+        ledger: the pass ledger.
+        suite: the suite to plan.
+        scope: paths the run is limited to; empty means the whole suite.
+        run_all: select every candidate, as CI does.
+
+    Returns:
+        The selected test files with their fingerprints. A test is skipped
+        when the ledger holds a pass for its fingerprint, or when its
+        fingerprint equals the one at the configured base and the base proof
+        command accepts that base commit; the command runs only when the
+        ledger leaves a test to run.
+    """
+    inputs, fingerprints = current(config, suite, scope)
+    selection = Selection(total=len(fingerprints))
+    if run_all:
+        selection.selected = fingerprints
+        return selection
+    passed = ledger.passed(fingerprints.values())
+    selection.cached = sum(fp in passed for fp in fingerprints.values())
+    pending = {test: fp for test, fp in fingerprints.items() if fp not in passed}
+    base = _base(config, inputs) if pending else None
+    for test, fingerprint in pending.items():
+        if base is not None and base.of(test) == fingerprint:
+            selection.proven += 1
+        else:
+            selection.selected[test] = fingerprint
+    return selection
