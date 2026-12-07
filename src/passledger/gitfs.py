@@ -41,21 +41,29 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         Path to `<mode>:<id>` of every tracked and untracked, not ignored
         file as it is on disk, so a changed executable bit changes it too:
         the index answers for unchanged files, `git hash-object` hashes the
-        modified and untracked rest, and a modified or untracked symbolic
-        link is identified by the SHA-256 of the text it points to.
+        modified and untracked rest and every file flagged skip-worktree or
+        assume-unchanged, whose changes git does not report, and a modified
+        or untracked symbolic link is identified by the SHA-256 of the text
+        it points to.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
         meta, path = entry.split("\t", 1)
         mode, blob, _ = meta.split()
         blobs[path] = f"{mode}:{blob}"
-    for path in _z(_git(root, "ls-files", "-d", "-z")):
+    flagged = _flagged(root)
+    for path in {*_z(_git(root, "ls-files", "-d", "-z")), *(p for p in flagged if not os.path.lexists(root / p))}:
         blobs.pop(path, None)
     changed = sorted(
-        set(_z(_git(root, "ls-files", "-m", "-z")))
+        set(_z(_git(root, "-c", "core.filemode=true", "ls-files", "-m", "-z")))
         | set(_z(_git(root, "ls-files", "-o", "--exclude-standard", "-z")))
+        | flagged
     )
     return blobs | _on_disk(root, changed)
+
+
+def _flagged(root: Path) -> set[str]:
+    return {entry[2:] for entry in _z(_git(root, "ls-files", "-v", "-z")) if entry[0] == "S" or entry[0].islower()}
 
 
 def _on_disk(root: Path, paths: list[str]) -> dict[str, str]:

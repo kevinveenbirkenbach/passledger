@@ -127,6 +127,22 @@ class SelectRecordTest(unittest.TestCase):
         (self.repo.root / "data/a.yml").chmod(0o755)
         self.assertEqual(self.repo.select(), ["tests/test_other.py"])
 
+    def test_executable_bit_change_counts_without_core_filemode(self):
+        self.repo.git("config", "core.filemode", "false")
+        self.pass_all()
+        (self.repo.root / "data/a.yml").chmod(0o755)
+        self.assertEqual(self.repo.select(), ["tests/test_other.py"])
+
+    def test_change_an_index_flag_hides_from_git_selects_its_test(self):
+        for flag in ("--skip-worktree", "--assume-unchanged"):
+            with self.subTest(flag):
+                self.repo.close()
+                self.repo = Repo(FILES, CONFIG)
+                self.pass_all()
+                self.repo.git("update-index", flag, "src/util/helper.py")
+                self.repo.write({"src/util/helper.py": "VALUE = 2\n"})
+                self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
+
     def test_record_skips_tests_whose_inputs_changed_since_the_plan(self):
         plan = self.repo.root / "build" / "plan.json"
         selected = self.repo.select("--plan", str(plan))

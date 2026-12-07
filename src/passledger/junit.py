@@ -24,20 +24,24 @@ def _dotted(path: str) -> str:
     return str(PurePosixPath(path).with_suffix("")).replace("/", ".")
 
 
-def _file_owner(case: ET.Element, parents: dict[ET.Element, ET.Element], root: Path) -> tuple[bool, str | None]:
+def _relative(file: str, root: Path) -> str | None:
+    path = Path(file)
+    if path.is_absolute():
+        try:
+            file = path.relative_to(root).as_posix()
+        except ValueError:
+            return None
+    return posixpath.normpath(PurePosixPath(file).as_posix())
+
+
+def _file_owners(case: ET.Element, parents: dict[ET.Element, ET.Element], root: Path) -> list[str | None]:
+    owners: list[str | None] = []
     node: ET.Element | None = case
     while node is not None:
-        file = node.get("file")
-        if file:
-            path = Path(file)
-            if not path.is_absolute():
-                return True, posixpath.normpath(PurePosixPath(file).as_posix())
-            try:
-                return True, path.relative_to(root).as_posix()
-            except ValueError:
-                return True, None
+        if file := node.get("file"):
+            owners.append(_relative(file, root))
         node = parents.get(node)
-    return False, None
+    return owners
 
 
 def _class_owner(case: ET.Element, known: list[str]) -> str | None:
@@ -49,11 +53,12 @@ def _class_owner(case: ET.Element, known: list[str]) -> str | None:
 def _place(
     case: ET.Element, parents: dict[ET.Element, ET.Element], known: list[str], root: Path
 ) -> tuple[str | None, bool]:
-    named, owner = _file_owner(case, parents, root)
+    owners = _file_owners(case, parents, root)
     by_class = _class_owner(case, known)
-    if not named:
+    if not owners:
         return by_class, False
-    return owner, by_class not in (None, owner)
+    owner, *enclosing = owners
+    return owner, by_class not in (None, owner) or any(other != owner for other in enclosing)
 
 
 def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, FileResult]:
@@ -68,9 +73,9 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         One result per known test file: passed only when every case of it
         passed; a failed, errored or skipped case fails the whole file. A
         failure no known file owns, on a test suite itself, in its failure
-        counters, on a case placed outside `known` or on a case whose `file`
-        and `classname` name different known files, as for an inherited
-        test, fails every file of that report.
+        counters, on a case placed outside `known` or on a case whose `file`,
+        enclosing suite `file` and `classname` name different files, as for
+        an inherited test, fails every file of that report.
     """
     by_file: dict[str, FileResult] = {}
     for report in reports:

@@ -31,6 +31,9 @@ ORPHANS = {
     "inherited failure filed under its planned base file": '<testsuite failures="1">'
     '<testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase classname="tests.test_a.Child" name="inherited" file="tests/test_b.py"><failure/></testcase></testsuite>',
+    "inherited failure filed under its base file inside the child's suite": '<testsuite failures="1" file="tests/test_a.py">'
+    '<testcase classname="Tests.A" name="own" file="tests/test_a.py" time="1"/>'
+    '<testcase classname="Tests.A" name="inherited" file="tests/test_b.py"><failure/></testcase></testsuite>',
     "unnormalised file path": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase name="u" file="tests/../tests/test_a.py"><failure/></testcase></testsuite>',
 }

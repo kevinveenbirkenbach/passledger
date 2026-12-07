@@ -26,19 +26,19 @@ class ImportGraph:
         for depth in range(1, len(parts) + 1):
             stem = base.joinpath(*parts[:depth])
             for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
-                if self.tree.is_file(candidate):
+                real, passed = self.tree.resolve(candidate)
+                if real in self.tree.blobs:
                     found.add(candidate)
+                else:
+                    found.update(passed)
         return found
 
     def _submodules(self, package: PurePosixPath) -> set[str]:
         if not self.tree.is_file(f"{package}/__init__.py"):
             return set()
-        found = set()
-        for relative in map(PurePosixPath, self.tree.beneath(package.as_posix())):
-            direct = len(relative.parts) == 1 and relative.suffix == ".py"
-            if direct or (len(relative.parts) == 2 and relative.name == "__init__.py"):
-                found.add((package / relative).as_posix())
-        return found
+        names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
+        candidates = (f"{package}/{name}" if name.endswith(".py") else f"{package}/{name}/__init__.py" for name in names)
+        return {candidate for candidate in candidates if self.tree.is_file(candidate)}
 
     def _basedir(self, path: str) -> PurePosixPath:
         base = PurePosixPath(path).parent
@@ -80,7 +80,8 @@ class ImportGraph:
 
         Returns:
             The repository files its import statements name, as paths that
-            may pass symbolic links; an absolute import resolves from every
+            may pass symbolic links, and the links a name passes to reach no
+            repository file; an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
             without an `__init__.py` of the file and of every `conftest.py`

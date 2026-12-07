@@ -27,7 +27,10 @@ FILES = {
     "suite/conftest.py": "",
     "suite/shared.py": "",
     "suite/unit/test_y.py": "import shared\n",
+    "shared/sub/__init__.py": "",
+    "uses_vendor.py": "import vendor.mod\n",
 }
+LINKS = {"star/linked": "../shared/sub", "vendor": "../../outside"}
 
 
 class ImportGraphTest(unittest.TestCase):
@@ -37,7 +40,7 @@ class ImportGraphTest(unittest.TestCase):
         for path, text in FILES.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text, encoding="utf-8")
-        self.graph = ImportGraph(self.root, Tree(dict.fromkeys(FILES, "blob"), {}), (".",))
+        self.graph = ImportGraph(self.root, Tree(dict.fromkeys([*FILES, *LINKS], "blob"), LINKS), (".",))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -59,8 +62,11 @@ class ImportGraphTest(unittest.TestCase):
     def test_star_import_takes_every_direct_submodule(self):
         self.assertEqual(
             self.graph.closure("uses_star.py"),
-            {"star/__init__.py", "star/one.py", "star/inner/__init__.py"},
+            {"star/__init__.py", "star/one.py", "star/inner/__init__.py", "star/linked/__init__.py"},
         )
+
+    def test_import_through_a_link_leaving_the_tree_keeps_the_link(self):
+        self.assertEqual(self.graph.closure("uses_vendor.py"), {"vendor"})
 
     def test_absolute_import_resolves_beside_a_file_outside_packages(self):
         self.assertEqual(self.graph.closure("loose/test_x.py"), {"loose/helpers.py"})
