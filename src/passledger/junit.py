@@ -58,7 +58,7 @@ def _place(
     by_class = max(matches, key=len) if matches else None
     ambiguous = len(matches) > 1
     if not owners:
-        return by_class, ambiguous
+        return (None if ambiguous else by_class), ambiguous
     owner, *enclosing = owners
     return owner, ambiguous or by_class not in (None, owner) or any(other != owner for other in enclosing)
 
@@ -75,13 +75,14 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         One result per known test file: passed only when every case of it
         passed; a failed, errored or skipped case fails the whole file and
         every file holding a case of the same `classname` in any report
-        given, as an inherited
-        test filed under its base file shares the child's classname. A
-        failure no known file owns, on a test suite itself, in its failure
-        counters, on a case placed outside `known` or on a case whose `file`,
-        enclosing suite `file` and `classname` name different files, as for
-        an inherited test, or whose `classname` fits several known files,
-        fails every file of every report given.
+        given, as an inherited test filed under its base file shares the
+        child's classname. A passing case without `file` whose `classname`
+        fits several known files counts for none of them. A failure no known
+        file owns, on a test suite itself, in its failure counters (negative
+        counters count as zero), on a case placed outside `known` or on a
+        case whose `file`, enclosing suite `file` and `classname` name
+        different files, as for an inherited test, or whose `classname` fits
+        several known files, fails every file of every report given.
     """
     by_file: dict[str, FileResult] = {}
     placed: list[Placed] = []
@@ -145,7 +146,7 @@ def _failed_suite(suite: ET.Element) -> bool:
 
 def _count(value: str | None) -> int:
     try:
-        return int(value)
+        return max(0, int(value))
     except (TypeError, ValueError):
         return 0
 

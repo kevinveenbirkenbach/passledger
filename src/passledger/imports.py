@@ -43,11 +43,14 @@ class ImportGraph:
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
         return set().union(*(self._module_files(package, [name.removesuffix(".py")]) for name in names))
 
-    def _basedir(self, path: str) -> PurePosixPath:
+    def _basedirs(self, path: str) -> list[PurePosixPath]:
         base = PurePosixPath(path).parent
-        while base != PurePosixPath(".") and self._loads((base / "__init__.py").as_posix()):
+        uncertain = []
+        while base != PurePosixPath(".") and self._loads(init := (base / "__init__.py").as_posix()):
+            if not self.tree.is_file(init):
+                uncertain.append(base)
             base = base.parent
-        return base
+        return [*uncertain, base]
 
     def conftests(self, path: str) -> set[str]:
         """
@@ -64,8 +67,8 @@ class ImportGraph:
     def _sys_path(self, path: str) -> list[PurePosixPath]:
         return [
             *(PurePosixPath(root) for root in self.python_roots),
-            self._basedir(path),
-            *(self._basedir(conftest) for conftest in self.conftests(path)),
+            *self._basedirs(path),
+            *(base for conftest in self.conftests(path) for base in self._basedirs(conftest)),
         ]
 
     def _bases(self, path: str, extra: tuple[PurePosixPath, ...], level: int) -> list[PurePosixPath]:
@@ -102,12 +105,15 @@ class ImportGraph:
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
             without an `__init__.py` of the file and of every `conftest.py`
-            above it; a star import of a package takes every direct
+            above it, and from every directory on the way whose `__init__.py`
+            is a link reaching no repository file, since Python may or may not
+            take it for a package; a star import of a package takes every direct
             submodule, since `__all__` may load any; `pytest_plugins` counts
             as absolute imports of the modules it names, a string split on
             commas as pytest does. A file Python cannot parse, or that uses
             `pytest_plugins` other than in plain assignments of a literal
-            string or sequence of strings, is added to `unparsed`.
+            string or sequence of strings, binding it by an import or a
+            `match` pattern too, is added to `unparsed`.
         """
         if (path, extra) in self._direct:
             return self._direct[path, extra]
@@ -190,10 +196,21 @@ def _plugin_names(value: ast.expr | None) -> list[str] | None:
     return [name.strip() for spec in specs for name in spec.split(",") if name.strip()]
 
 
+def _bound_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.alias):
+        return node.asname or node.name.partition(".")[0]
+    if isinstance(node, (ast.MatchAs, ast.MatchStar)):
+        return node.name
+    if isinstance(node, ast.MatchMapping):
+        return node.rest
+    return None
+
+
 def _plain_assigns(tree: ast.AST) -> list[ast.Assign | ast.AnnAssign] | None:
     uses = sum(1 for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id == "pytest_plugins")
     assigns = [node for node in ast.walk(tree) if _assigns_plugins(node)]
-    return assigns if len(assigns) == uses else None
+    bound = any(_bound_name(node) == "pytest_plugins" for node in ast.walk(tree))
+    return assigns if len(assigns) == uses and not bound else None
 
 
 def _plugins(tree: ast.AST) -> list[str] | None:

@@ -43,6 +43,9 @@ FILES = {
     "fixt/conftest.py": "import factories\n",
     "fixt/unit/test_f.py": "",
     "fixt/unit/factories.py": "",
+    "dang/unit/test_x.py": "import helpers\n",
+    "dang/unit/helpers.py": "",
+    "plugged_alias.py": "from pkg.d import X as pytest_plugins\n",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -50,6 +53,7 @@ LINKS = {
     "vendor": "../../outside",
     "linked/conftest.py": "../../away.py",
     "deep/pkg/__init__.py": "../../../outside/__init__.py",
+    "dang/unit/__init__.py": "missing.py",
 }
 
 
@@ -125,6 +129,16 @@ class ImportGraphTest(unittest.TestCase):
 
     def test_conftest_closure_resolves_from_the_test_sys_path(self):
         self.assertEqual(self.graph.closure("fixt/conftest.py", "fixt/unit/test_f.py"), {"fixt/unit/factories.py"})
+
+    def test_init_link_reaching_no_file_keeps_its_directory_on_the_import_path(self):
+        self.assertEqual(
+            self.graph.closure("dang/unit/test_x.py", "dang/unit/test_x.py"),
+            {"dang/unit/__init__.py", "dang/unit/helpers.py"},
+        )
+
+    def test_pytest_plugins_bound_by_an_import_is_unparsed(self):
+        self.graph.closure("plugged_alias.py", "plugged_alias.py")
+        self.assertEqual(self.graph.unparsed, {"plugged_alias.py"})
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

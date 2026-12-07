@@ -40,6 +40,8 @@ ORPHANS = {
     "inherited failure filed under its base file without a suite file": '<testsuite failures="1">'
     '<testcase classname="Tests.A" name="own" file="tests/test_a.py" time="1"/>'
     '<testcase classname="Tests.A" name="inherited" file="tests/test_b.py"><failure/></testcase></testsuite>',
+    "negative failure counter": '<testsuite failures="-1" errors="1"><testcase classname="tests.test_a" name="t" time="1"/>'
+    "</testsuite>",
     "unnormalised file path": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase name="u" file="tests/../tests/test_a.py"><failure/></testcase></testsuite>',
 }
@@ -79,6 +81,10 @@ class JunitTest(unittest.TestCase):
             "<failure/></testcase></testsuite>"
         )
         self.assertFalse(self.fold_planned(xml, SHARED)["tests/test_a.py"].passed)
+
+    def test_a_passing_case_whose_classname_fits_two_files_counts_for_neither(self):
+        xml = '<testsuite><testcase classname="tests.test_a.TestX" name="ok" time="1"/></testsuite>'
+        self.assertEqual(self.fold_planned(xml, SHARED), {})
 
     def test_an_unowned_failure_in_one_report_fails_the_other_reports(self):
         by_file = self.fold_reports([UNOWNED, OWNED], ["tests/test_a.py", "tests/test_b.py"])
