@@ -12,7 +12,7 @@ from passledger.gitfs import toplevel, worktree_blobs
 from passledger.junit import results
 from passledger.ledger import Ledger
 from passledger.lint import covers_findings, mirror_findings
-from passledger.plan import current, plan
+from passledger.plan import plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -43,11 +43,22 @@ def _select(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _plan_file(path: Path) -> dict[str, str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ConfigError(f"{path} is no plan: {exc}") from exc
+    if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
+        raise ConfigError(f"{path} is no plan: a JSON object of test paths to fingerprints, as select --plan writes it")
+    return data
+
+
 def _record(config: Config, args: argparse.Namespace) -> int:
-    if args.plan:
-        fingerprints = json.loads(args.plan.read_text(encoding="utf-8"))
-    else:
-        fingerprints = current(config, args.suite, [])[1]
+    fingerprints = _plan_file(args.plan)
+    stale = [str(r) for r in args.reports if r.stat().st_mtime_ns < args.plan.stat().st_mtime_ns]
+    if stale:
+        print(f"passledger: {', '.join(stale)} older than the plan {args.plan}; nothing recorded", file=sys.stderr)
+        return 1
     by_file = results(args.reports, sorted(fingerprints), config.root)
     rows = [
         (fingerprints[path], path, args.suite, result.duration)
@@ -105,7 +116,7 @@ def parser() -> argparse.ArgumentParser:
 
     record = commands.add_parser("record", help="fold JUnit reports into the ledger")
     record.add_argument("--suite", required=True)
-    record.add_argument("--plan", type=Path, help="the plan file select wrote for this run")
+    record.add_argument("--plan", type=Path, required=True, help="the plan file select wrote for this run")
     record.add_argument("reports", nargs="+", type=Path)
     record.set_defaults(handler=_record)
 

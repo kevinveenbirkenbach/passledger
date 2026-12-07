@@ -21,7 +21,41 @@ REPORT = """<testsuites>
 """
 
 
+ORPHANS = {
+    "suite error": '<testsuite><error message="setup"/><testcase classname="tests.test_a" name="t" time="1"/></testsuite>',
+    "suite counter": '<testsuite errors="1"><testcase classname="tests.test_a" name="t" time="1"/></testsuite>',
+    "unplaceable case": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
+    '<testcase classname="elsewhere" name="t"><failure/></testcase></testsuite>',
+}
+
+
 class JunitTest(unittest.TestCase):
+    def fold(self, xml):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "r.xml"
+            report.write_text(xml, encoding="utf-8")
+            return results([report], ["tests/test_a.py", "tests/test_b.py"], root)
+
+    def test_a_failure_no_file_owns_fails_the_report(self):
+        for name, xml in ORPHANS.items():
+            with self.subTest(name):
+                self.assertFalse(self.fold(xml)["tests/test_a.py"].passed)
+
+    def test_counted_failures_of_owned_cases_fail_only_their_file(self):
+        xml = (
+            '<testsuite failures="1"><testcase classname="tests.test_a" name="t"><failure/></testcase>'
+            '<testcase classname="tests.test_b" name="t"/></testsuite>'
+        )
+        by_file = self.fold(xml)
+        self.assertEqual((by_file["tests/test_a.py"].passed, by_file["tests/test_b.py"].passed), (False, True))
+
+    def test_unreadable_times_add_no_duration(self):
+        for value in ("nan", "inf", "-3", "soon"):
+            with self.subTest(value):
+                xml = f'<testsuite><testcase classname="tests.test_a" name="t" time="{value}"/></testsuite>'
+                self.assertEqual(self.fold(xml)["tests/test_a.py"].duration, 0.0)
+
     def test_cases_are_folded_per_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

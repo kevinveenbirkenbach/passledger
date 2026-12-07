@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import math
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 NOT_PASSED = {"failure", "error", "skipped"}
+FAILED = {"failure", "error"}
+FAILED_COUNTERS = ("failures", "errors")
+SUITES = {"testsuite", "testsuites"}
 
 
 @dataclass
@@ -47,19 +51,64 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
 
     Returns:
         One result per test file: passed only when every case of it passed;
-        a failed, errored or skipped case fails the whole file.
+        a failed, errored or skipped case fails the whole file. A failure no
+        file can own, on a test suite itself, in its failure counters or on
+        an unplaceable case, fails every file of that report.
     """
     by_file: dict[str, FileResult] = {}
     for report in reports:
-        tree = ET.parse(report)
-        parents = {child: parent for parent in tree.iter() for child in parent}
-        for case in tree.iter("testcase"):
-            owner = _owner(case, parents, known, root)
-            if owner is None:
-                continue
-            result = by_file.setdefault(owner, FileResult())
-            result.cases += 1
-            result.duration += float(case.get("time") or 0)  # nocheck: clean.default-value -- a runner that omits time adds no duration, which only orders runs
-            if any(child.tag in NOT_PASSED for child in case):
-                result.passed = False
+        for path, result in _report(report, known, root).items():
+            total = by_file.setdefault(path, FileResult())
+            total.passed = total.passed and result.passed
+            total.cases += result.cases
+            total.duration += result.duration
     return by_file
+
+
+def _report(report: Path, known: list[str], root: Path) -> dict[str, FileResult]:
+    tree = ET.parse(report)
+    by_file, orphan_failure = _cases(tree, known, root)
+    if orphan_failure or any(_failed_suite(suite) for suite in tree.iter() if suite.tag in SUITES):
+        for result in by_file.values():
+            result.passed = False
+    return by_file
+
+
+def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str, FileResult], bool]:
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    by_file: dict[str, FileResult] = {}
+    orphan_failure = False
+    for case in tree.iter("testcase"):
+        failed = any(child.tag in NOT_PASSED for child in case)
+        owner = _owner(case, parents, known, root)
+        if owner is None:
+            orphan_failure = orphan_failure or failed
+            continue
+        result = by_file.setdefault(owner, FileResult())
+        result.cases += 1
+        result.duration += _duration(case)
+        result.passed = result.passed and not failed
+    return by_file, orphan_failure
+
+
+def _failed_suite(suite: ET.Element) -> bool:
+    if any(child.tag in FAILED for child in suite):
+        return True
+    counted = sum(_count(suite.get(name)) for name in FAILED_COUNTERS)
+    failing = sum(1 for case in suite.iter("testcase") if any(child.tag in FAILED for child in case))
+    return counted > failing
+
+
+def _count(value: str | None) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _duration(case: ET.Element) -> float:
+    try:
+        value = float(case.get("time"))
+    except (TypeError, ValueError):
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0

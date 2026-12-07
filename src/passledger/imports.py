@@ -55,19 +55,29 @@ class ImportGraph:
         self._direct[path] = deps
         return deps
 
+    def _packages(self, path: str) -> set[str]:
+        found = set()
+        for parent in PurePosixPath(path).parents:
+            init = (parent / "__init__.py").as_posix()
+            if init in self.files:
+                found.add(init)
+        return found
+
     def closure(self, path: str) -> set[str]:
         """
         Args:
             path: a repository-relative `.py` file.
 
         Returns:
-            Every repository file it imports, directly or through others, the
-            package `__init__.py` files on the way included; never the file itself.
+            Every repository file it imports, directly or through others, and
+            the `__init__.py` of every package that holds the file or one of
+            those imports, as Python runs them on import; never the file itself.
         """
         seen: set[str] = set()
         stack = [path]
         while stack:
-            for dep in self.direct(stack.pop()):
+            current = stack.pop()
+            for dep in self.direct(current) | self._packages(current):
                 if dep not in seen:
                     seen.add(dep)
                     stack.append(dep)

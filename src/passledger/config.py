@@ -122,6 +122,13 @@ def _exempt(table: dict) -> re.Pattern[str] | None:
         raise ConfigError(f"[tool.passledger] exempt: {exc}") from exc
 
 
+def _base(table: dict) -> str | None:
+    base = table.get("base")
+    if base is not None and (not isinstance(base, str) or base.startswith("-")):
+        raise ConfigError("[tool.passledger] base must be a git ref that does not start with '-'")
+    return base
+
+
 def load(root: Path) -> Config:
     """
     Args:
@@ -141,7 +148,7 @@ def load(root: Path) -> Config:
         global_inputs=_strings(table, "global"),
         salt_env=_strings(table, "salt-env"),
         python_roots=_strings(table, "python-roots") or (".",),  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
-        base=table.get("base"),
+        base=_base(table),
         base_proof=table.get("base-proof"),
         exempt=_exempt(table),
         baseline=root / baseline if baseline else None,

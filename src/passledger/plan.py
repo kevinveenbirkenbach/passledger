@@ -40,7 +40,7 @@ def candidates(config: Config, suite: str, files: set[str], scope: list[str]) ->
     return [t for t in tests if any(t == p or t.startswith(p + "/") for p in prefixes)]
 
 
-def current(config: Config, suite: str, scope: list[str]) -> tuple[Inputs, dict[str, str]]:
+def current(config: Config, suite: str, scope: list[str]) -> dict[str, str]:
     """
     Args:
         config: the repository's configuration.
@@ -48,15 +48,15 @@ def current(config: Config, suite: str, scope: list[str]) -> tuple[Inputs, dict[
         scope: paths the run is limited to; empty means the whole suite.
 
     Returns:
-        The working tree's inputs and the fingerprint of every candidate test.
+        The working tree's fingerprint of every candidate test.
     """
     blobs = worktree_blobs(config.root)
     inputs = Inputs(config, set(blobs))
     fingerprinter = Fingerprinter(inputs, blobs, config.salt_env)
-    return inputs, {test: fingerprinter.of(test) for test in candidates(config, suite, inputs.files, scope)}
+    return {test: fingerprinter.of(test) for test in candidates(config, suite, inputs.files, scope)}
 
 
-def _base(config: Config, inputs: Inputs) -> Fingerprinter | None:
+def _base(config: Config) -> Fingerprinter | None:
     sha = rev(config.root, config.base) if config.base else None
     if not sha or not config.base_proof:
         return None
@@ -64,7 +64,8 @@ def _base(config: Config, inputs: Inputs) -> Fingerprinter | None:
     env = {**os.environ, LEDGER_ENV: str(config.ledger)}
     if subprocess.run(argv, cwd=config.root, env=env, check=False).returncode != 0:
         return None
-    return Fingerprinter(inputs, commit_blobs(config.root, sha), config.salt_env)
+    blobs = commit_blobs(config.root, sha)
+    return Fingerprinter(Inputs(config, set(blobs)), blobs, config.salt_env)
 
 
 def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: bool) -> Selection:
@@ -81,9 +82,11 @@ def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: 
         when the ledger holds a pass for its fingerprint, or when its
         fingerprint equals the one at the configured base and the base proof
         command accepts that base commit; the command runs only when the
-        ledger leaves a test to run.
+        ledger leaves a test to run. The base fingerprint resolves its inputs
+        over the base commit's files, so a deleted or renamed input breaks
+        the equality.
     """
-    inputs, fingerprints = current(config, suite, scope)
+    fingerprints = current(config, suite, scope)
     selection = Selection(total=len(fingerprints))
     if run_all:
         selection.selected = fingerprints
@@ -91,7 +94,7 @@ def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: 
     passed = ledger.passed(fingerprints.values())
     selection.cached = sum(fp in passed for fp in fingerprints.values())
     pending = {test: fp for test, fp in fingerprints.items() if fp not in passed}
-    base = _base(config, inputs) if pending else None
+    base = _base(config) if pending else None
     for test, fingerprint in pending.items():
         if base is not None and base.of(test) == fingerprint:
             selection.proven += 1

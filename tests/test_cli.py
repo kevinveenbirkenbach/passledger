@@ -1,4 +1,7 @@
+import contextlib
+import io
 import json
+import os
 import unittest
 
 from tests.repo import CONFIG, Repo
@@ -70,11 +73,36 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
         self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
 
-    def test_record_without_plan_recomputes_fingerprints(self):
+    def test_record_requires_a_plan(self):
         report = self.repo.junit("unit.xml", dict.fromkeys(ALL, True))
-        code, _, err = self.repo.run("record", "--suite", "unit", str(report))
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.repo.select(), [])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.repo.run("record", "--suite", "unit", str(report))
+
+    def test_report_older_than_the_plan_records_nothing(self):
+        report = self.repo.junit("unit.xml", dict.fromkeys(ALL, True))
+        plan = self.repo.root / "build" / "plan.json"
+        self.repo.select("--plan", str(plan))
+        os.utime(report, ns=(0, 0))
+        code, _, err = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(code, 1)
+        self.assertIn("older than the plan", err)
+        self.assertEqual(self.repo.select(), ALL)
+
+    def test_plan_that_is_no_object_exits_2(self):
+        plan = self.repo.root / "build" / "plan.json"
+        self.repo.write({"build/plan.json": "[1, 2]\n"})
+        report = self.repo.junit("unit.xml", dict.fromkeys(ALL, True))
+        code, _, err = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(code, 2)
+        self.assertIn("is no plan", err)
+
+    def test_symlinked_input_selects_its_test_when_the_target_changes(self):
+        (self.repo.root / "src/util/link.py").symlink_to("helper.py")
+        self.repo.write({"tests/test_link.py": "from src.util.link import VALUE\n"})
+        self.repo.commit("link")
+        self.pass_all()
+        self.repo.write({"src/util/helper.py": "VALUE = 3\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_link.py"])
 
     def test_fingerprint_survives_a_checkout_round_trip(self):
         self.pass_all()
@@ -131,6 +159,24 @@ class BaseProofTest(unittest.TestCase):
     def test_proof_command_receives_the_base_sha(self):
         repo = self.repo_with_proof("git cat-file -e {sha}")
         self.assertEqual(repo.select(), ["tests/test_other.py"])
+
+    def test_deleted_input_is_not_proven_by_the_base(self):
+        repo = self.repo_with_proof("true")
+        (repo.root / "src/util/helper.py").unlink()
+        self.assertEqual(repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
+
+    def test_deleted_global_input_is_not_proven_by_the_base(self):
+        repo = self.repo_with_proof("true")
+        (repo.root / "conftest.py").unlink()
+        self.assertEqual(repo.select(), ALL)
+
+    def test_base_that_looks_like_an_option_exits_2(self):
+        config = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "--all"\n', 1)
+        repo = Repo(FILES, config)
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("must be a git ref", err)
 
 
 class DefaultRuleTest(unittest.TestCase):

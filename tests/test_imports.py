@@ -12,6 +12,10 @@ FILES = {
     "pkg/sub/__init__.py": "",
     "pkg/sub/c.py": "X = 1\n",
     "lone.py": "this is not python(\n",
+    "app/__init__.py": "",
+    "app/mod.py": "X = 1\n",
+    "app/tests/__init__.py": "",
+    "app/tests/test_a.py": "from ..mod import X\n",
 }
 
 
@@ -33,6 +37,12 @@ class ImportGraphTest(unittest.TestCase):
             {"pkg/__init__.py", "pkg/b.py", "pkg/d.py", "pkg/sub/__init__.py", "pkg/sub/c.py"},
         )
 
-    def test_stdlib_and_broken_files_add_nothing(self):
-        self.assertEqual(self.graph.closure("pkg/d.py"), set())
+    def test_stdlib_and_broken_files_add_only_their_package(self):
+        self.assertEqual(self.graph.closure("pkg/d.py"), {"pkg/__init__.py"})
         self.assertEqual(self.graph.closure("lone.py"), set())
+
+    def test_closure_holds_every_package_init_python_runs(self):
+        self.assertEqual(
+            self.graph.closure("app/tests/test_a.py"),
+            {"app/__init__.py", "app/mod.py", "app/tests/__init__.py"},
+        )

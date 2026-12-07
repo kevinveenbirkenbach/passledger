@@ -11,11 +11,13 @@ The fingerprint is a SHA-256 over the git blob ids of:
 - the test file itself;
 - its **mirrored sources**, from the mirror rules of the configuration;
 - every file its **`covers:` directives** match, or, when it declares none, every file the inputs of the first matching **default rule** match;
-- for a Python test, its **static import closure** inside the repository;
+- for a Python test, its **static import closure** inside the repository, with the `__init__.py` of every package on the way;
 - the **global inputs** of the configuration;
 - the values of the configured **salt environment variables**, and the passledger version.
 
-Blob ids come from git: the index for unchanged files, `git hash-object` for modified and untracked ones. Modification times are never read, so a checkout, a rebase or a second worktree does not invalidate anything, and a ledger can be shared between worktrees.
+Blob ids come from git: the index for unchanged files, `git hash-object` for modified and untracked ones. Modification times are never read, so a checkout, a rebase or a second worktree does not invalidate anything, and a ledger can be shared between worktrees. A symbolic link counts with its target inside the repository; ignored files, files outside the repository and the contents of submodules are never inputs.
+
+`select` runs the configured `base-proof` command, so run it only on a checkout whose code you would run anyway.
 
 ### The `covers:` directive
 
@@ -76,7 +78,7 @@ inputs = ["**"]
 | `global` | globs whose files enter every fingerprint |
 | `salt-env` | environment variables whose values enter every fingerprint |
 | `python-roots` | directories absolute Python imports resolve from |
-| `base`, `base-proof` | a test whose fingerprint equals the one at `base` is skipped when `base-proof`, with `{sha}` replaced by the base commit, exits 0; it runs without a shell and sees the ledger path in `PASSLEDGER_DB` |
+| `base`, `base-proof` | a test whose fingerprint, computed over the files of `base`, equals its current one is skipped when `base-proof`, with `{sha}` replaced by the base commit, exits 0; it runs without a shell and sees the ledger path in `PASSLEDGER_DB`; `base` must not start with `-` |
 | `exempt` | regular expression; a source whose text matches it is exempt from the mirror duty of `lint` |
 | `baseline` | file listing sources allowed to lack their mirrored test; it may only shrink |
 | `suite` | named sets of test globs |
@@ -94,7 +96,7 @@ passledger record --suite unit-python --plan build/plan.json build/unit.xml
 | Command | Does |
 |---|---|
 | `select --suite S [--all] [--plan F] [PATH...]` | prints the test files to run; `--all` selects every test, `PATH` limits the suite |
-| `record --suite S [--plan F] REPORT...` | records a pass for every test file whose cases all passed; a failed, errored or skipped case records nothing |
+| `record --suite S --plan F REPORT...` | records a pass under the fingerprints of the plan `select` wrote for every test file whose cases all passed; a failed, errored or skipped case records nothing, a failure no file owns (on a test suite, in its failure counters, on a case no file claims) records nothing for its report, and a report older than the plan records nothing at all |
 | `lint` | fails a source without its mirrored test, an exemption beside a test, a stale baseline line, and a `covers:` value matching no file |
 | `prune --older-than 30d` | deletes old pass rows |
 | `durations PATH...` | prints the last passing duration of test files as JSON |

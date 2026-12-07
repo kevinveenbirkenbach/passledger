@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections import defaultdict
+from collections.abc import Iterable
 from typing import NamedTuple
 
 from passledger import __version__
@@ -45,11 +46,27 @@ class Inputs:
             values: globs or `re:` expressions.
 
         Returns:
-            The sorted working tree paths they match, computed once per values.
+            The sorted working tree paths they match, computed once per values,
+            with the in-repository target of every symbolic link among them.
         """
         if values not in self._matches:
-            self._matches[values] = tuple(select(values, self.files))
+            self._matches[values] = self._with_targets(select(values, self.files))
         return self._matches[values]
+
+    def _with_targets(self, paths: Iterable[str]) -> tuple[str, ...]:
+        found = set(paths)
+        root = self.config.root.resolve()
+        for path in list(found):
+            link = self.config.root / path
+            if not link.is_symlink():
+                continue
+            try:
+                target = link.resolve().relative_to(root).as_posix()
+            except ValueError:
+                continue
+            if target in self.files:
+                found.add(target)
+        return tuple(sorted(found))
 
     def _patterns(self, test: str) -> tuple[str, ...]:
         values = declared(self.config.root / test)
@@ -66,13 +83,14 @@ class Inputs:
             What decides the test's outcome besides the global inputs: its
             `covers:` values, or those of the first matching default rule when
             it declares none, and its own paths: the test, its mirrored sources
-            and its Python import closure.
+            and its Python import closure, each symbolic link with its
+            in-repository target.
         """
         if test not in self._needs:
             own = {test, *self.sources[test]}
             if test.endswith(".py"):
                 own |= self.graph.closure(test)
-            self._needs[test] = Needs(self._patterns(test), tuple(sorted(own)))
+            self._needs[test] = Needs(self._patterns(test), self._with_targets(own))
         return self._needs[test]
 
 
