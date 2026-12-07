@@ -134,6 +134,12 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"support/db.py": "OK = 2\n"})
         self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
 
+    def test_tracked_file_replaced_by_a_directory_selects_its_test(self):
+        self.pass_all()
+        (self.repo.root / "data/a.yml").unlink()
+        self.repo.write({"data/a.yml/inner.txt": "x\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_other.py"])
+
     def test_executable_bit_change_counts_without_core_filemode(self):
         self.repo.git("config", "core.filemode", "false")
         self.pass_all()

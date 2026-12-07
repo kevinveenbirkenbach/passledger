@@ -36,7 +36,8 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         file as it is on disk, so a changed executable bit changes it too:
         the index answers for unchanged files, `git hash-object` hashes the
         modified and untracked rest and every file flagged skip-worktree or
-        assume-unchanged, whose changes git does not report, and a modified
+        assume-unchanged, whose changes git does not report; a changed path
+        that is neither a file nor a link on disk is dropped; a modified
         or untracked symbolic link is identified by the SHA-256 of the text
         it points to.
     """
@@ -45,15 +46,15 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         meta, path = entry.split("\t", 1)
         mode, blob, _ = meta.split()
         blobs[path] = f"{mode}:{blob}"
-    flagged = _flagged(root)
-    for path in {*_z(_git(root, "ls-files", "-d", "-z")), *(p for p in flagged if not os.path.lexists(root / p))}:
-        blobs.pop(path, None)
     changed = sorted(
         set(_z(_git(root, "-c", "core.filemode=true", "ls-files", "-m", "-z")))
         | set(_z(_git(root, "ls-files", "-o", "--exclude-standard", "-z")))
-        | flagged
+        | _flagged(root)
     )
-    return blobs | _on_disk(root, changed)
+    found = _on_disk(root, changed)
+    for path in {*_z(_git(root, "ls-files", "-d", "-z")), *(set(changed) - found.keys())}:
+        blobs.pop(path, None)
+    return blobs | found
 
 
 def _flagged(root: Path) -> set[str]:

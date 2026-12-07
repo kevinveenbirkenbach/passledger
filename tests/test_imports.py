@@ -29,8 +29,16 @@ FILES = {
     "suite/unit/test_y.py": "import shared\n",
     "shared/sub/__init__.py": "",
     "uses_vendor.py": "import vendor.mod\n",
+    "plugged.py": 'pytest_plugins = ["pkg.d"]\n',
+    "plugged_dynamic.py": "pytest_plugins = make()\n",
+    "linked/test_z.py": "",
 }
-LINKS = {"star/linked": "../shared/sub", "star/away": "../../outside", "vendor": "../../outside"}
+LINKS = {
+    "star/linked": "../shared/sub",
+    "star/away": "../../outside",
+    "vendor": "../../outside",
+    "linked/conftest.py": "../../away.py",
+}
 
 
 class ImportGraphTest(unittest.TestCase):
@@ -76,6 +84,16 @@ class ImportGraphTest(unittest.TestCase):
 
     def test_conftests_are_every_conftest_above(self):
         self.assertEqual(self.graph.conftests("suite/unit/test_y.py"), {"suite/conftest.py"})
+
+    def test_conftest_linked_outside_the_tree_still_counts(self):
+        self.assertEqual(self.graph.conftests("linked/test_z.py"), {"linked/conftest.py"})
+
+    def test_pytest_plugins_count_as_imports(self):
+        self.assertEqual(self.graph.closure("plugged.py"), {"pkg/__init__.py", "pkg/d.py"})
+
+    def test_pytest_plugins_that_is_no_literal_is_unparsed(self):
+        self.graph.closure("plugged_dynamic.py")
+        self.assertEqual(self.graph.unparsed, {"plugged_dynamic.py"})
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

@@ -33,8 +33,12 @@ class ImportGraph:
                     found.update(passed)
         return found
 
+    def _loads(self, path: str) -> bool:
+        real, passed = self.tree.resolve(path)
+        return real in self.tree.blobs or bool(passed)
+
     def _submodules(self, package: PurePosixPath) -> set[str]:
-        if not self.tree.is_file(f"{package}/__init__.py"):
+        if not self._loads(f"{package}/__init__.py"):
             return set()
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
         return set().union(*(self._module_files(package, [name.removesuffix(".py")]) for name in names))
@@ -52,10 +56,10 @@ class ImportGraph:
 
         Returns:
             Every `conftest.py` in a directory above it, as pytest runs them
-            before a test there.
+            before a test there, including one a link takes outside the tree.
         """
         candidates = ((parent / "conftest.py").as_posix() for parent in PurePosixPath(path).parents)
-        return {conftest for conftest in candidates if self.tree.is_file(conftest)}
+        return {conftest for conftest in candidates if self._loads(conftest)}
 
     def _sys_path(self, path: str) -> list[PurePosixPath]:
         return [
@@ -96,8 +100,10 @@ class ImportGraph:
             put them on `sys.path`, from the nearest enclosing directory
             without an `__init__.py` of the file and of every `conftest.py`
             above it; a star import of a package takes every direct
-            submodule, since `__all__` may load any. A file Python cannot
-            parse is added to `unparsed`.
+            submodule, since `__all__` may load any; a `pytest_plugins`
+            assignment counts as absolute imports of the modules it names. A
+            file Python cannot parse, or whose `pytest_plugins` is no literal
+            string or sequence of strings, is added to `unparsed`.
         """
         if path in self._direct:
             return self._direct[path]
@@ -110,23 +116,25 @@ class ImportGraph:
             tree = None
             self.unparsed.add(path)
         for node in ast.walk(tree) if tree else ():
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    deps |= self._resolve(path, alias.name, 0, [])
-            elif isinstance(node, ast.ImportFrom):
-                names = [alias.name for alias in node.names]
-                deps |= self._resolve(path, node.module, node.level, names)
+            deps |= self._node(path, node)
         deps.discard(path)
         self._direct[path] = deps
         return deps
 
+    def _node(self, path: str, node: ast.AST) -> set[str]:
+        if isinstance(node, ast.Import):
+            return set().union(*(self._resolve(path, alias.name, 0, []) for alias in node.names))
+        if isinstance(node, ast.ImportFrom):
+            return self._resolve(path, node.module, node.level, [alias.name for alias in node.names])
+        plugins = _plugins(node)
+        if plugins is None:
+            self.unparsed.add(path)
+            return set()
+        return set().union(*(self._resolve(path, name, 0, []) for name in plugins))
+
     def _packages(self, path: str) -> set[str]:
-        found = set()
-        for parent in PurePosixPath(path).parents:
-            init = (parent / "__init__.py").as_posix()
-            if self.tree.is_file(init):
-                found.add(init)
-        return found
+        inits = ((parent / "__init__.py").as_posix() for parent in PurePosixPath(path).parents)
+        return {init for init in inits if self._loads(init)}
 
     def closure(self, path: str) -> set[str]:
         """
@@ -148,3 +156,21 @@ class ImportGraph:
                     stack.append(dep)
         seen.discard(path)
         return seen
+
+
+def _assigns_plugins(node: ast.AST) -> bool:
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+    return any(isinstance(target, ast.Name) and target.id == "pytest_plugins" for target in targets)
+
+
+def _plugins(node: ast.AST) -> list[str] | None:
+    if not _assigns_plugins(node):
+        return []
+    try:
+        value = ast.literal_eval(node.value)
+    except (ValueError, TypeError, SyntaxError):
+        return None
+    names = [value] if isinstance(value, str) else value
+    if isinstance(names, (list, tuple)) and all(isinstance(name, str) for name in names):
+        return list(names)
+    return None
