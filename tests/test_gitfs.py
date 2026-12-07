@@ -1,0 +1,46 @@
+import unittest
+
+from passledger.gitfs import Tree
+
+LINKS = {
+    "lib": "util",
+    "util/alias.py": "../real/impl.py",
+    "x": "deep/er",
+    "helper.py": "x/../impl.py",
+    "loop": ".",
+    "out": "../elsewhere",
+    "abs": "/etc/passwd",
+    "a": "b",
+    "b/c": "../a",
+}
+FILES = ["util/mod.py", "real/impl.py", "deep/er/keep.txt", "deep/impl.py", "impl.py", "b/keep.txt", *LINKS]
+
+
+class TreeTest(unittest.TestCase):
+    def setUp(self):
+        self.tree = Tree(dict.fromkeys(FILES, "blob"), LINKS)
+
+    def test_resolve_follows_links_component_by_component(self):
+        cases = {
+            "lib/mod.py": ("util/mod.py", ("lib",)),
+            "lib/alias.py": ("real/impl.py", ("lib", "util/alias.py")),
+            "helper.py": ("deep/impl.py", ("helper.py", "x")),
+        }
+        for path, expected in cases.items():
+            with self.subTest(path):
+                self.assertEqual(self.tree.resolve(path), expected)
+
+    def test_resolve_stops_where_the_kernel_stops(self):
+        for path in ("out/file.py", "abs", "a/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/keep.txt"):
+            with self.subTest(path):
+                self.assertIsNone(self.tree.resolve(path)[0])
+
+    def test_inputs_hold_the_links_passed_and_the_file_reached(self):
+        self.assertEqual(self.tree.inputs({"lib/alias.py"}), {"lib", "util/alias.py", "real/impl.py"})
+
+    def test_inputs_of_a_directory_link_follow_the_links_beneath(self):
+        self.assertEqual(self.tree.inputs({"lib"}), {"lib", "util/mod.py", "util/alias.py", "real/impl.py"})
+
+    def test_inputs_through_a_cycle_take_every_path_once(self):
+        self.assertEqual(self.tree.inputs({"a"}), {"a", "b/c", "b/keep.txt"})
+        self.assertEqual(self.tree.inputs({"loop"}), set(FILES))

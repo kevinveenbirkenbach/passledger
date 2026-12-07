@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import os
-import posixpath
+import stat
 import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
 
+REGULAR = "100644"
+EXECUTABLE = "100755"
+LINK = "120000"
 SYMLINK_DEPTH = 40
 
 
@@ -34,28 +38,38 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         root: the repository root.
 
     Returns:
-        Path to git blob id of every tracked and untracked, not ignored file
-        as it is on disk: the index answers for unchanged files, `git
-        hash-object` hashes the modified and untracked rest, and a modified
-        or untracked symbolic link is identified by the text it points to.
+        Path to `<mode>:<id>` of every tracked and untracked, not ignored
+        file as it is on disk, so a changed executable bit changes it too:
+        the index answers for unchanged files, `git hash-object` hashes the
+        modified and untracked rest, and a modified or untracked symbolic
+        link is identified by the SHA-256 of the text it points to.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
         meta, path = entry.split("\t", 1)
-        blobs[path] = meta.split()[1]
+        mode, blob, _ = meta.split()
+        blobs[path] = f"{mode}:{blob}"
     for path in _z(_git(root, "ls-files", "-d", "-z")):
         blobs.pop(path, None)
     changed = sorted(
         set(_z(_git(root, "ls-files", "-m", "-z")))
         | set(_z(_git(root, "ls-files", "-o", "--exclude-standard", "-z")))
     )
-    links = {path for path in changed if (root / path).is_symlink()}
-    blobs.update({path: "link:" + hashlib.sha256(os.fsencode(os.readlink(root / path))).hexdigest() for path in links})
-    changed = [path for path in changed if path not in links and (root / path).is_file()]
-    if changed:
-        hashes = _git(root, "hash-object", "--stdin-paths", stdin="\n".join(changed) + "\n").split()
-        blobs.update(zip(changed, hashes, strict=True))
-    return blobs
+    return blobs | _on_disk(root, changed)
+
+
+def _on_disk(root: Path, paths: list[str]) -> dict[str, str]:
+    links = {path for path in paths if (root / path).is_symlink()}
+    found = {path: f"{LINK}:{hashlib.sha256(os.fsencode(os.readlink(root / path))).hexdigest()}" for path in links}
+    files = [path for path in paths if path not in links and (root / path).is_file()]
+    if files:
+        hashes = _git(root, "hash-object", "--stdin-paths", stdin="\n".join(files) + "\n").split()
+        found.update({path: f"{_mode(root / path)}:{blob}" for path, blob in zip(files, hashes, strict=True)})
+    return found
+
+
+def _mode(path: Path) -> str:
+    return EXECUTABLE if path.stat().st_mode & stat.S_IXUSR else REGULAR
 
 
 def worktree_links(root: Path, blobs: dict[str, str]) -> dict[str, str]:
@@ -83,63 +97,9 @@ def commit_links(root: Path, sha: str) -> dict[str, str]:
     for entry in _z(_git(root, "ls-tree", "-r", "-z", sha)):
         meta, path = entry.split("\t", 1)
         mode, _, blob = meta.split()
-        if mode == "120000":
+        if mode == LINK:
             links[path] = _git(root, "cat-file", "blob", blob)
     return links
-
-
-def link_target(path: str, text: str) -> str | None:
-    """
-    Args:
-        path: a repository-relative symbolic link.
-        text: the path it points to.
-
-    Returns:
-        The repository-relative path it resolves to without following other
-        links, or None when it points outside the repository or is absolute.
-    """
-    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
-    if posixpath.isabs(text) or target == ".." or target.startswith("../"):
-        return None
-    return target
-
-
-def through_links(blobs: dict[str, str], links: dict[str, str]) -> dict[str, str]:
-    """
-    Args:
-        blobs: path to blob id of one tree.
-        links: path to link text of the symbolic links of the same tree.
-
-    Returns:
-        The blobs plus every file reached through symbolic links to
-        directories inside the repository, also through links inside their
-        targets up to Python's own symlink depth of 40, under the path that
-        reaches it, with the blob ids along the
-        way joined as its id. Links resolve from the tree's own link texts,
-        never from the working tree on disk; a link to the repository root or
-        to one of its own parent directories reaches nothing.
-    """
-    files = dict(blobs)
-    for _ in range(SYMLINK_DEPTH):
-        reached = {}
-        for path, text in links.items():
-            if path in files:
-                reached |= _beneath(path, link_target(path, text), files)
-        if not reached:
-            break
-        files.update(reached)
-    return files
-
-
-def _beneath(path: str, target: str | None, files: dict[str, str]) -> dict[str, str]:
-    if target is None or target == "." or path.startswith(f"{target}/"):
-        return {}
-    prefix = f"{target}/"
-    return {
-        name: f"{files[path]}:{blob}"
-        for other, blob in files.items()
-        if other.startswith(prefix) and (name := f"{path}/{other.removeprefix(prefix)}") not in files
-    }
 
 
 def rev(root: Path, ref: str) -> str | None:
@@ -156,10 +116,108 @@ def commit_blobs(root: Path, sha: str) -> dict[str, str]:
         sha: a commit id.
 
     Returns:
-        Path to blob id of every file at that commit.
+        Path to `<mode>:<blob id>` of every file at that commit.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-tree", "-r", "-z", sha)):
         meta, path = entry.split("\t", 1)
-        blobs[path] = meta.split()[2]
+        mode, _, blob = meta.split()
+        blobs[path] = f"{mode}:{blob}"
     return blobs
+
+
+def _parts(path: str) -> list[str]:
+    return [part for part in path.split("/") if part not in ("", ".")]
+
+
+@dataclass
+class Tree:
+    """
+    Args:
+        blobs: path to id of every file and symbolic link of one tree, as git stores them.
+        links: path to link text of the symbolic links among them.
+    """
+
+    blobs: dict[str, str]
+    links: dict[str, str]
+    _dirs: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        for path in self.blobs:
+            parts = path.split("/")
+            for depth in range(len(parts)):
+                self._dirs.setdefault("/".join(parts[:depth]), []).append(path)
+
+    def resolve(self, path: str) -> tuple[str | None, tuple[str, ...]]:
+        """
+        Args:
+            path: a repository-relative path.
+
+        Returns:
+            The path the kernel reaches inside this tree, the empty string for
+            its root, resolving every symbolic link component by component
+            from the tree's own link texts, and the links passed on the way.
+            The path is None when it leaves the repository, meets an absolute
+            link or passes more than 40 links, as the kernel stops there too.
+        """
+        pending = _parts(path)
+        done: list[str] = []
+        passed: list[str] = []
+        while pending:
+            part = pending.pop(0)
+            if part == "..":
+                if not done:
+                    return None, tuple(passed)
+                done.pop()
+            elif (here := "/".join([*done, part])) in self.links:
+                passed.append(here)
+                if len(passed) > SYMLINK_DEPTH or self.links[here].startswith("/"):
+                    return None, tuple(passed)
+                pending[:0] = _parts(self.links[here])
+            else:
+                done.append(part)
+        return "/".join(done), tuple(passed)
+
+    def is_file(self, path: str) -> bool:
+        """
+        Args:
+            path: a repository-relative path.
+
+        Returns:
+            Whether it reaches a file of this tree.
+        """
+        real, _ = self.resolve(path)
+        return real in self.blobs
+
+    def beneath(self, path: str) -> list[str]:
+        """
+        Args:
+            path: a repository-relative directory, possibly reached through links.
+
+        Returns:
+            The tree paths beneath the directory it reaches, relative to it.
+        """
+        real, _ = self.resolve(path)
+        if real is None:
+            return []
+        return [child.removeprefix(real).removeprefix("/") for child in self._dirs.get(real, [])]
+
+    def inputs(self, paths: set[str]) -> set[str]:
+        """
+        Args:
+            paths: repository-relative paths, possibly reached through links.
+
+        Returns:
+            Every tree path that decides what they hold: the links passed and
+            the file reached, or every file beneath a directory reached, each
+            followed through its own links; every tree path at most once.
+        """
+        found: set[str] = set()
+        stack = list(paths)
+        while stack:
+            real, passed = self.resolve(stack.pop())
+            fresh = [path for path in (*passed, real) if path is not None and path not in found]
+            found.update(fresh)
+            if real in fresh and real not in self.blobs:
+                stack.extend(self._dirs.get(real, []))
+        return {path for path in found if path in self.blobs}

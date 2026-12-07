@@ -28,6 +28,9 @@ ORPHANS = {
     '<testcase classname="elsewhere" name="t"><failure/></testcase></testsuite>',
     "case placed outside the plan": '<testsuite failures="1"><testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase classname="tests.test_a.Case" name="inherited" file="tests/base.py"><failure/></testcase></testsuite>',
+    "inherited failure filed under its planned base file": '<testsuite failures="1">'
+    '<testcase classname="tests.test_a" name="t" time="1"/>'
+    '<testcase classname="tests.test_a.Child" name="inherited" file="tests/test_b.py"><failure/></testcase></testsuite>',
     "unnormalised file path": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase name="u" file="tests/../tests/test_a.py"><failure/></testcase></testsuite>',
 }

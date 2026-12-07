@@ -6,16 +6,16 @@ passledger never runs a test. It tells your runner which test files to run, and 
 
 ## How a test file is fingerprinted 🔑
 
-The fingerprint is a SHA-256 over the git blob ids of:
+The fingerprint is a SHA-256 over the git modes and blob ids of:
 
 - the test file itself;
 - its **mirrored sources**, from the mirror rules of the configuration;
 - every file its **`covers:` directives** match, or, when it declares none, every file the inputs of the first matching **default rule** match;
-- for a Python test, its **static import closure** inside the repository, with the `__init__.py` of every package on the way and every direct submodule of a package it star-imports; absolute imports resolve from the `python-roots` and, as pytest's default import mode does, from the importing file's nearest directory without an `__init__.py`; a test whose closure holds a file passledger's Python cannot parse always runs;
+- for a Python test, its **static import closure** inside the repository, with the `__init__.py` of every package on the way and every direct submodule of a package it star-imports; absolute imports resolve from the `python-roots` and, as pytest's default import mode does, from the nearest directory without an `__init__.py` of the importing file and of every `conftest.py` above it; a test whose closure holds a file passledger's Python cannot parse always runs;
 - the **global inputs** of the configuration;
 - the values of the configured **salt environment variables**, and the passledger version.
 
-Blob ids come from git: the index for unchanged files, `git hash-object` for modified and untracked ones. Modification times are never read, so a checkout, a rebase or a second worktree does not invalidate anything, and a ledger can be shared between worktrees. A symbolic link counts with its target inside the repository, and a link to a directory inside it with every file beneath that directory, also through further links there; a modified or untracked link counts by the path it points to. Links resolve from the link texts of the tree being fingerprinted, so the base commit's links count for the base, whatever the working tree holds; a link to the repository root or to one of its own parent directories reaches nothing. Ignored files, files outside the repository and the contents of submodules are never inputs, so keep the plan and the reports in ignored paths.
+Blob ids come from git: the index for unchanged files, `git hash-object` for modified and untracked ones. Modification times are never read, so a checkout, a rebase or a second worktree does not invalidate anything, and a ledger can be shared between worktrees. Paths resolve through symbolic links component by component, as the kernel does, from the link texts of the tree being fingerprinted, so the base commit's links count for the base, whatever the working tree holds. A path counts with every link it passes and the file it reaches; a link to a directory counts with every file beneath it, followed through its own links; a modified or untracked link counts by the path it points to. Globs match the paths git stores, not paths beneath a linked directory. Ignored files, files outside the repository and the contents of submodules are never inputs, so keep the plan and the reports in ignored paths.
 
 `select` runs the configured `base-proof` command, so run it only on a checkout whose code you would run anyway.
 
@@ -96,12 +96,12 @@ passledger record --suite unit-python --plan build/plan.json build/unit.xml
 | Command | Does |
 |---|---|
 | `select --suite S [--all] [--plan F] [PATH...]` | prints the test files to run; `--all` selects every test, `PATH` limits the suite |
-| `record --suite S --plan F REPORT...` | records a pass under the fingerprints of the plan `select` wrote for every test file whose cases all passed; a failed, errored or skipped case records nothing, a failure no planned file owns (on a test suite, in its failure counters, on a case placed outside the plan) records nothing for its report, a test whose inputs changed since the plan records nothing, and a report older than the plan records nothing at all |
+| `record --suite S --plan F REPORT...` | records a pass under the fingerprints of the plan `select` wrote for every test file whose cases all passed; a failed, errored or skipped case records nothing, a failure no planned file owns (on a test suite, in its failure counters, on a case placed outside the plan, on a case whose `file` and `classname` name different planned files) records nothing for its report, a test whose inputs changed since the plan records nothing, and a report older than the plan records nothing at all |
 | `lint` | fails a source without its mirrored test, an exemption beside a test, a stale baseline line, and a `covers:` value matching no file |
 | `prune --older-than 30d` | deletes old pass rows |
 | `durations PATH...` | prints the last passing duration of test files as JSON |
 
-JUnit test cases are assigned to a file by their `file` attribute or their suite's, and otherwise by a `classname` that starts with the dotted path of a planned test file.
+JUnit test cases are assigned to a file by their `file` attribute or their suite's, and otherwise by a `classname` that starts with the dotted path of a planned test file. `record` counts the cases a report holds, not the cases a file has, so record only after a run of the whole selected files, never after `-k`, `--deselect`, `-x` or an interrupt.
 
 ## License 📄
 

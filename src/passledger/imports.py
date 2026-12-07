@@ -3,11 +3,20 @@ from __future__ import annotations
 import ast
 from pathlib import Path, PurePosixPath
 
+from passledger.gitfs import Tree
+
 
 class ImportGraph:
-    def __init__(self, root: Path, files: set[str], python_roots: tuple[str, ...]) -> None:
+    """
+    Args:
+        root: the repository root on disk, to read Python files.
+        tree: the files and symbolic links imports resolve against.
+        python_roots: directories absolute imports resolve from.
+    """
+
+    def __init__(self, root: Path, tree: Tree, python_roots: tuple[str, ...]) -> None:
         self.root = root
-        self.files = files
+        self.tree = tree
         self.python_roots = python_roots
         self.unparsed: set[str] = set()
         self._direct: dict[str, set[str]] = {}
@@ -17,27 +26,33 @@ class ImportGraph:
         for depth in range(1, len(parts) + 1):
             stem = base.joinpath(*parts[:depth])
             for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
-                if candidate in self.files:
+                if self.tree.is_file(candidate):
                     found.add(candidate)
         return found
 
     def _submodules(self, package: PurePosixPath) -> set[str]:
-        if f"{package}/__init__.py" not in self.files:
+        if not self.tree.is_file(f"{package}/__init__.py"):
             return set()
         found = set()
-        for path in self.files:
-            relative = PurePosixPath(path)
-            if relative.parent == package and relative.suffix == ".py":
-                found.add(path)
-            elif relative.parent.parent == package and relative.name == "__init__.py":
-                found.add(path)
+        for relative in map(PurePosixPath, self.tree.beneath(package.as_posix())):
+            direct = len(relative.parts) == 1 and relative.suffix == ".py"
+            if direct or (len(relative.parts) == 2 and relative.name == "__init__.py"):
+                found.add((package / relative).as_posix())
         return found
 
     def _basedir(self, path: str) -> PurePosixPath:
         base = PurePosixPath(path).parent
-        while base != PurePosixPath(".") and (base / "__init__.py").as_posix() in self.files:
+        while base != PurePosixPath(".") and self.tree.is_file((base / "__init__.py").as_posix()):
             base = base.parent
         return base
+
+    def _sys_path(self, path: str) -> list[PurePosixPath]:
+        conftests = [(parent / "conftest.py").as_posix() for parent in PurePosixPath(path).parents]
+        return [
+            *(PurePosixPath(root) for root in self.python_roots),
+            self._basedir(path),
+            *(self._basedir(conftest) for conftest in conftests if self.tree.is_file(conftest)),
+        ]
 
     def _resolve(self, path: str, module: str | None, level: int, names: list[str]) -> set[str]:
         parts = module.split(".") if module else []
@@ -47,7 +62,7 @@ class ImportGraph:
                 base = base.parent
             bases = [base]
         else:
-            bases = [PurePosixPath(root) for root in self.python_roots] + [self._basedir(path)]
+            bases = self._sys_path(path)
         found = set()
         for base in bases:
             found |= self._module_files(base, parts)
@@ -64,13 +79,14 @@ class ImportGraph:
             path: a repository-relative `.py` file.
 
         Returns:
-            The repository files its import statements name; an absolute
-            import resolves from every Python root and from the file's nearest
-            enclosing directory without an `__init__.py`, which
-            pytest's default import mode and a script run put on `sys.path`;
-            a star import of a package takes every direct submodule, since
-            `__all__` may load any. A file Python cannot parse is added to
-            `unparsed`.
+            The repository files its import statements name, as paths that
+            may pass symbolic links; an absolute import resolves from every
+            Python root and, as pytest's default import mode and a script run
+            put them on `sys.path`, from the nearest enclosing directory
+            without an `__init__.py` of the file and of every `conftest.py`
+            above it; a star import of a package takes every direct
+            submodule, since `__all__` may load any. A file Python cannot
+            parse is added to `unparsed`.
         """
         if path in self._direct:
             return self._direct[path]
@@ -97,7 +113,7 @@ class ImportGraph:
         found = set()
         for parent in PurePosixPath(path).parents:
             init = (parent / "__init__.py").as_posix()
-            if init in self.files:
+            if self.tree.is_file(init):
                 found.add(init)
         return found
 

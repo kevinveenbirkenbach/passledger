@@ -24,22 +24,36 @@ def _dotted(path: str) -> str:
     return str(PurePosixPath(path).with_suffix("")).replace("/", ".")
 
 
-def _owner(case: ET.Element, parents: dict[ET.Element, ET.Element], known: list[str], root: Path) -> str | None:
+def _file_owner(case: ET.Element, parents: dict[ET.Element, ET.Element], root: Path) -> tuple[bool, str | None]:
     node: ET.Element | None = case
     while node is not None:
         file = node.get("file")
         if file:
             path = Path(file)
-            if path.is_absolute():
-                try:
-                    return path.relative_to(root).as_posix()
-                except ValueError:
-                    return None
-            return posixpath.normpath(PurePosixPath(file).as_posix())
+            if not path.is_absolute():
+                return True, posixpath.normpath(PurePosixPath(file).as_posix())
+            try:
+                return True, path.relative_to(root).as_posix()
+            except ValueError:
+                return True, None
         node = parents.get(node)
+    return False, None
+
+
+def _class_owner(case: ET.Element, known: list[str]) -> str | None:
     classname = case.get("classname", "")
     matches = [p for p in known if classname == _dotted(p) or classname.startswith(_dotted(p) + ".")]
     return max(matches, key=len) if matches else None
+
+
+def _place(
+    case: ET.Element, parents: dict[ET.Element, ET.Element], known: list[str], root: Path
+) -> tuple[str | None, bool]:
+    named, owner = _file_owner(case, parents, root)
+    by_class = _class_owner(case, known)
+    if not named:
+        return by_class, False
+    return owner, by_class not in (None, owner)
 
 
 def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, FileResult]:
@@ -54,8 +68,9 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         One result per known test file: passed only when every case of it
         passed; a failed, errored or skipped case fails the whole file. A
         failure no known file owns, on a test suite itself, in its failure
-        counters or on a case placed outside `known`, fails every file of
-        that report.
+        counters, on a case placed outside `known` or on a case whose `file`
+        and `classname` name different known files, as for an inherited
+        test, fails every file of that report.
     """
     by_file: dict[str, FileResult] = {}
     for report in reports:
@@ -83,7 +98,8 @@ def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str
     orphan_failure = False
     for case in tree.iter("testcase"):
         failed = any(child.tag in NOT_PASSED for child in case)
-        owner = _owner(case, parents, known, root)
+        owner, split = _place(case, parents, known, root)
+        orphan_failure = orphan_failure or (failed and split)
         if owner not in planned:
             orphan_failure = orphan_failure or failed
             continue

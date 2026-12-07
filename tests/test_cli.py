@@ -122,6 +122,11 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"d/mod.py": "VALUE = 2\n"})
         self.assertEqual(self.repo.select(), ["tests/test_nested.py"])
 
+    def test_executable_bit_change_selects_the_covering_test(self):
+        self.pass_all()
+        (self.repo.root / "data/a.yml").chmod(0o755)
+        self.assertEqual(self.repo.select(), ["tests/test_other.py"])
+
     def test_record_skips_tests_whose_inputs_changed_since_the_plan(self):
         plan = self.repo.root / "build" / "plan.json"
         selected = self.repo.select("--plan", str(plan))

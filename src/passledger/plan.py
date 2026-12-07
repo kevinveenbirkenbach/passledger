@@ -8,10 +8,10 @@ from dataclasses import dataclass, field
 from passledger.config import LEDGER_ENV, Config
 from passledger.fingerprint import Fingerprinter, Inputs
 from passledger.gitfs import (
+    Tree,
     commit_blobs,
     commit_links,
     rev,
-    through_links,
     worktree_blobs,
     worktree_links,
 )
@@ -63,8 +63,7 @@ def current(config: Config, suite: str, scope: list[str]) -> dict[str, str]:
 
 
 def _fingerprinter(config: Config, blobs: dict[str, str], links: dict[str, str]) -> Fingerprinter:
-    files = through_links(blobs, links)
-    return Fingerprinter(Inputs(config, set(files), links), files, config.salt_env)
+    return Fingerprinter(Inputs(config, Tree(blobs, links)), blobs, config.salt_env)
 
 
 def _base(config: Config) -> Fingerprinter | None:

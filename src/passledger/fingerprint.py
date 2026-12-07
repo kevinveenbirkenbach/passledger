@@ -4,12 +4,11 @@ import hashlib
 import os
 import secrets
 from collections import defaultdict
-from collections.abc import Iterable
 from typing import NamedTuple
 
 from passledger import __version__
 from passledger.config import Config
-from passledger.gitfs import link_target
+from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
 from passledger.patterns import declared, select
 
@@ -24,16 +23,15 @@ class Inputs:
     """
     Args:
         config: the repository's passledger configuration.
-        files: every repository-relative path of the tree the inputs describe.
-        links: path to link text of the symbolic links of that tree.
+        tree: the files and symbolic links of the tree the inputs describe.
     """
 
-    def __init__(self, config: Config, files: set[str], links: dict[str, str]) -> None:
+    def __init__(self, config: Config, tree: Tree) -> None:
         self.config = config
-        self.files = files
-        self.links = links
+        self.tree = tree
+        self.files = set(tree.blobs)
         self.sources = self._mirror_sources()
-        self.graph = ImportGraph(config.root, files, config.python_roots)
+        self.graph = ImportGraph(config.root, tree, config.python_roots)
         self._matches: dict[tuple[str, ...], tuple[str, ...]] = {}
         self._needs: dict[str, Needs] = {}
 
@@ -51,23 +49,12 @@ class Inputs:
             values: globs or `re:` expressions.
 
         Returns:
-            The sorted working tree paths they match, computed once per values,
-            with the in-repository target of every symbolic link among them.
+            The sorted tree paths they match, computed once per values, with
+            everything a symbolic link among them reaches.
         """
         if values not in self._matches:
-            self._matches[values] = self._with_targets(select(values, self.files))
+            self._matches[values] = tuple(sorted(self.tree.inputs(set(select(values, self.files)))))
         return self._matches[values]
-
-    def _with_targets(self, paths: Iterable[str]) -> tuple[str, ...]:
-        found = set(paths)
-        stack = list(found)
-        while stack:
-            path = stack.pop()
-            target = link_target(path, self.links[path]) if path in self.links else None
-            if target in self.files and target not in found:
-                found.add(target)
-                stack.append(target)
-        return tuple(sorted(found))
 
     def _patterns(self, test: str) -> tuple[str, ...]:
         values = declared(self.config.root / test)
@@ -84,17 +71,16 @@ class Inputs:
             What decides the test's outcome besides the global inputs: its
             `covers:` values, or those of the first matching default rule when
             it declares none, and its own paths: the test, its mirrored sources
-            and its Python import closure, each symbolic link with its
-            in-repository target; `parsed` is false when Python could not
-            parse the test or a file of its closure, so the closure may miss
-            imports.
+            and its Python import closure, with every symbolic link passed and
+            every file reached; `parsed` is false when Python could not parse
+            the test or a file of its closure, so the closure may miss imports.
         """
         if test not in self._needs:
             own = {test, *self.sources[test]}
             if test.endswith(".py"):
                 own |= self.graph.closure(test)
             parsed = not own & self.graph.unparsed
-            self._needs[test] = Needs(self._patterns(test), self._with_targets(own), parsed)
+            self._needs[test] = Needs(self._patterns(test), tuple(sorted(self.tree.inputs(own))), parsed)
         return self._needs[test]
 
 

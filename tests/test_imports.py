@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
 
 FILES = {
@@ -23,6 +24,9 @@ FILES = {
     "uses_star.py": "from star import *\n",
     "loose/test_x.py": "import helpers\n",
     "loose/helpers.py": "",
+    "suite/conftest.py": "",
+    "suite/shared.py": "",
+    "suite/unit/test_y.py": "import shared\n",
 }
 
 
@@ -33,7 +37,7 @@ class ImportGraphTest(unittest.TestCase):
         for path, text in FILES.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text, encoding="utf-8")
-        self.graph = ImportGraph(self.root, set(FILES), (".",))
+        self.graph = ImportGraph(self.root, Tree(dict.fromkeys(FILES, "blob"), {}), (".",))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -60,6 +64,9 @@ class ImportGraphTest(unittest.TestCase):
 
     def test_absolute_import_resolves_beside_a_file_outside_packages(self):
         self.assertEqual(self.graph.closure("loose/test_x.py"), {"loose/helpers.py"})
+
+    def test_absolute_import_resolves_beside_a_conftest_above(self):
+        self.assertEqual(self.graph.closure("suite/unit/test_y.py"), {"suite/shared.py"})
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(
