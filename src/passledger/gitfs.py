@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import os
+import posixpath
 import subprocess
 from pathlib import Path
+
+SYMLINK_DEPTH = 40
 
 
 def _git(root: Path, *args: str, stdin: str | None = None) -> str:
@@ -55,31 +58,88 @@ def worktree_blobs(root: Path) -> dict[str, str]:
     return blobs
 
 
-def through_links(root: Path, blobs: dict[str, str]) -> dict[str, str]:
+def worktree_links(root: Path, blobs: dict[str, str]) -> dict[str, str]:
     """
     Args:
         root: the repository root.
-        blobs: path to blob id, as worktree_blobs or commit_blobs return it.
+        blobs: path to blob id, as worktree_blobs returns it.
 
     Returns:
-        The blobs plus every file reached through a symbolic link to a
-        directory inside the repository, under the link's path, with the
-        link's and the target file's blob ids joined as its id.
+        Path to the text of every symbolic link among them on disk.
     """
-    top = root.resolve()
-    reached = {}
-    for path, link_blob in blobs.items():
-        link = root / path
-        if not (link.is_symlink() and link.is_dir()):
-            continue
-        try:
-            prefix = link.resolve().relative_to(top).as_posix() + "/"
-        except ValueError:
-            continue
-        for other, blob in blobs.items():
-            if other.startswith(prefix):
-                reached[f"{path}/{other.removeprefix(prefix)}"] = f"{link_blob}:{blob}"
-    return blobs | reached
+    return {path: os.readlink(root / path) for path in blobs if (root / path).is_symlink()}
+
+
+def commit_links(root: Path, sha: str) -> dict[str, str]:
+    """
+    Args:
+        root: the repository root.
+        sha: a commit id.
+
+    Returns:
+        Path to the text of every symbolic link at that commit.
+    """
+    links = {}
+    for entry in _z(_git(root, "ls-tree", "-r", "-z", sha)):
+        meta, path = entry.split("\t", 1)
+        mode, _, blob = meta.split()
+        if mode == "120000":
+            links[path] = _git(root, "cat-file", "blob", blob)
+    return links
+
+
+def link_target(path: str, text: str) -> str | None:
+    """
+    Args:
+        path: a repository-relative symbolic link.
+        text: the path it points to.
+
+    Returns:
+        The repository-relative path it resolves to without following other
+        links, or None when it points outside the repository or is absolute.
+    """
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(path), text))
+    if posixpath.isabs(text) or target == ".." or target.startswith("../"):
+        return None
+    return target
+
+
+def through_links(blobs: dict[str, str], links: dict[str, str]) -> dict[str, str]:
+    """
+    Args:
+        blobs: path to blob id of one tree.
+        links: path to link text of the symbolic links of the same tree.
+
+    Returns:
+        The blobs plus every file reached through symbolic links to
+        directories inside the repository, also through links inside their
+        targets up to Python's own symlink depth of 40, under the path that
+        reaches it, with the blob ids along the
+        way joined as its id. Links resolve from the tree's own link texts,
+        never from the working tree on disk; a link to the repository root or
+        to one of its own parent directories reaches nothing.
+    """
+    files = dict(blobs)
+    for _ in range(SYMLINK_DEPTH):
+        reached = {}
+        for path, text in links.items():
+            if path in files:
+                reached |= _beneath(path, link_target(path, text), files)
+        if not reached:
+            break
+        files.update(reached)
+    return files
+
+
+def _beneath(path: str, target: str | None, files: dict[str, str]) -> dict[str, str]:
+    if target is None or target == "." or path.startswith(f"{target}/"):
+        return {}
+    prefix = f"{target}/"
+    return {
+        name: f"{files[path]}:{blob}"
+        for other, blob in files.items()
+        if other.startswith(prefix) and (name := f"{path}/{other.removeprefix(prefix)}") not in files
+    }
 
 
 def rev(root: Path, ref: str) -> str | None:

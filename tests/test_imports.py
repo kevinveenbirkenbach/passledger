@@ -21,6 +21,8 @@ FILES = {
     "star/inner/__init__.py": "",
     "star/inner/deep.py": "",
     "uses_star.py": "from star import *\n",
+    "loose/test_x.py": "import helpers\n",
+    "loose/helpers.py": "",
 }
 
 
@@ -55,6 +57,9 @@ class ImportGraphTest(unittest.TestCase):
             self.graph.closure("uses_star.py"),
             {"star/__init__.py", "star/one.py", "star/inner/__init__.py"},
         )
+
+    def test_absolute_import_resolves_beside_a_file_outside_packages(self):
+        self.assertEqual(self.graph.closure("loose/test_x.py"), {"loose/helpers.py"})
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

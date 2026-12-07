@@ -112,6 +112,16 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"src/util/helper.py": "VALUE = 3\n"})
         self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_dirlink.py"])
 
+    def test_import_through_nested_directory_symlinks_selects_its_test_when_the_target_changes(self):
+        self.repo.write({"d/mod.py": "VALUE = 1\n", "tests/test_nested.py": "from a.c.mod import VALUE\n"})
+        (self.repo.root / "b").mkdir()
+        (self.repo.root / "b/c").symlink_to("../d")
+        (self.repo.root / "a").symlink_to("b")
+        self.repo.commit("nested links")
+        self.pass_all()
+        self.repo.write({"d/mod.py": "VALUE = 2\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_nested.py"])
+
     def test_record_skips_tests_whose_inputs_changed_since_the_plan(self):
         plan = self.repo.root / "build" / "plan.json"
         selected = self.repo.select("--plan", str(plan))
@@ -161,10 +171,13 @@ class SelectRecordTest(unittest.TestCase):
         self.assertEqual(self.repo.select(), ALL)
 
 
+def proof_config(command):
+    return CONFIG.replace("[tool.passledger]\n", f'[tool.passledger]\nbase = "main"\nbase-proof = "{command}"\n', 1)
+
+
 class BaseProofTest(unittest.TestCase):
     def repo_with_proof(self, command):
-        config = CONFIG.replace("[tool.passledger]\n", f'[tool.passledger]\nbase = "main"\nbase-proof = "{command}"\n', 1)
-        repo = Repo(FILES, config)
+        repo = Repo(FILES, proof_config(command))
         repo.git("checkout", "-q", "-b", "feature")
         repo.write({"data/a.yml": "a: 9\n"})
         self.addCleanup(repo.close)
@@ -188,6 +201,15 @@ class BaseProofTest(unittest.TestCase):
         repo = self.repo_with_proof("true")
         (repo.root / "src/util/helper.py").unlink()
         self.assertEqual(repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
+
+    def test_deleted_directory_link_is_not_proven_by_the_base(self):
+        repo = Repo(FILES | {"tests/test_dirlink.py": "from src.lib.helper import VALUE\n"}, proof_config("true"))
+        self.addCleanup(repo.close)
+        (repo.root / "src/lib").symlink_to("util")
+        repo.commit("directory link")
+        repo.git("checkout", "-q", "-b", "feature")
+        (repo.root / "src/lib").unlink()
+        self.assertIn("tests/test_dirlink.py", repo.select())
 
     def test_deleted_global_input_is_not_proven_by_the_base(self):
         repo = self.repo_with_proof("true")

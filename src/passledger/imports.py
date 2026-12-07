@@ -33,6 +33,12 @@ class ImportGraph:
                 found.add(path)
         return found
 
+    def _basedir(self, path: str) -> PurePosixPath:
+        base = PurePosixPath(path).parent
+        while base != PurePosixPath(".") and (base / "__init__.py").as_posix() in self.files:
+            base = base.parent
+        return base
+
     def _resolve(self, path: str, module: str | None, level: int, names: list[str]) -> set[str]:
         parts = module.split(".") if module else []
         if level:
@@ -41,7 +47,7 @@ class ImportGraph:
                 base = base.parent
             bases = [base]
         else:
-            bases = [PurePosixPath(root) for root in self.python_roots]
+            bases = [PurePosixPath(root) for root in self.python_roots] + [self._basedir(path)]
         found = set()
         for base in bases:
             found |= self._module_files(base, parts)
@@ -58,9 +64,13 @@ class ImportGraph:
             path: a repository-relative `.py` file.
 
         Returns:
-            The repository files its import statements name; a star import of
-            a package takes every direct submodule, since `__all__` may load
-            any. A file Python cannot parse is added to `unparsed`.
+            The repository files its import statements name; an absolute
+            import resolves from every Python root and from the file's nearest
+            enclosing directory without an `__init__.py`, which
+            pytest's default import mode and a script run put on `sys.path`;
+            a star import of a package takes every direct submodule, since
+            `__all__` may load any. A file Python cannot parse is added to
+            `unparsed`.
         """
         if path in self._direct:
             return self._direct[path]

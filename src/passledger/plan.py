@@ -7,7 +7,14 @@ from dataclasses import dataclass, field
 
 from passledger.config import LEDGER_ENV, Config
 from passledger.fingerprint import Fingerprinter, Inputs
-from passledger.gitfs import commit_blobs, rev, through_links, worktree_blobs
+from passledger.gitfs import (
+    commit_blobs,
+    commit_links,
+    rev,
+    through_links,
+    worktree_blobs,
+    worktree_links,
+)
 from passledger.ledger import Ledger
 from passledger.patterns import select
 
@@ -51,9 +58,13 @@ def current(config: Config, suite: str, scope: list[str]) -> dict[str, str]:
         The working tree's fingerprint of every candidate test.
     """
     tracked = worktree_blobs(config.root)
-    blobs = through_links(config.root, tracked)
-    fingerprinter = Fingerprinter(Inputs(config, set(blobs)), blobs, config.salt_env)
+    fingerprinter = _fingerprinter(config, tracked, worktree_links(config.root, tracked))
     return {test: fingerprinter.of(test) for test in candidates(config, suite, set(tracked), scope)}
+
+
+def _fingerprinter(config: Config, blobs: dict[str, str], links: dict[str, str]) -> Fingerprinter:
+    files = through_links(blobs, links)
+    return Fingerprinter(Inputs(config, set(files), links), files, config.salt_env)
 
 
 def _base(config: Config) -> Fingerprinter | None:
@@ -64,8 +75,7 @@ def _base(config: Config) -> Fingerprinter | None:
     env = {**os.environ, LEDGER_ENV: str(config.ledger)}
     if subprocess.run(argv, cwd=config.root, env=env, check=False).returncode != 0:
         return None
-    blobs = through_links(config.root, commit_blobs(config.root, sha))
-    return Fingerprinter(Inputs(config, set(blobs)), blobs, config.salt_env)
+    return _fingerprinter(config, commit_blobs(config.root, sha), commit_links(config.root, sha))
 
 
 def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: bool) -> Selection:
@@ -83,8 +93,8 @@ def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: 
         fingerprint equals the one at the configured base and the base proof
         command accepts that base commit; the command runs only when the
         ledger leaves a test to run. The base fingerprint resolves its inputs
-        over the base commit's files, so a deleted or renamed input breaks
-        the equality.
+        and symbolic links over the base commit's files, so a deleted,
+        renamed or retargeted input breaks the equality.
     """
     fingerprints = current(config, suite, scope)
     selection = Selection(total=len(fingerprints))

@@ -11,11 +11,11 @@ The fingerprint is a SHA-256 over the git blob ids of:
 - the test file itself;
 - its **mirrored sources**, from the mirror rules of the configuration;
 - every file its **`covers:` directives** match, or, when it declares none, every file the inputs of the first matching **default rule** match;
-- for a Python test, its **static import closure** inside the repository, with the `__init__.py` of every package on the way and every direct submodule of a package it star-imports; a test whose closure holds a file passledger's Python cannot parse always runs;
+- for a Python test, its **static import closure** inside the repository, with the `__init__.py` of every package on the way and every direct submodule of a package it star-imports; absolute imports resolve from the `python-roots` and, as pytest's default import mode does, from the importing file's nearest directory without an `__init__.py`; a test whose closure holds a file passledger's Python cannot parse always runs;
 - the **global inputs** of the configuration;
 - the values of the configured **salt environment variables**, and the passledger version.
 
-Blob ids come from git: the index for unchanged files, `git hash-object` for modified and untracked ones. Modification times are never read, so a checkout, a rebase or a second worktree does not invalidate anything, and a ledger can be shared between worktrees. A symbolic link counts with its target inside the repository, and a link to a directory inside it with every file beneath that directory; a modified or untracked link counts by the path it points to. Ignored files, files outside the repository and the contents of submodules are never inputs, so keep the plan and the reports in ignored paths.
+Blob ids come from git: the index for unchanged files, `git hash-object` for modified and untracked ones. Modification times are never read, so a checkout, a rebase or a second worktree does not invalidate anything, and a ledger can be shared between worktrees. A symbolic link counts with its target inside the repository, and a link to a directory inside it with every file beneath that directory, also through further links there; a modified or untracked link counts by the path it points to. Links resolve from the link texts of the tree being fingerprinted, so the base commit's links count for the base, whatever the working tree holds; a link to the repository root or to one of its own parent directories reaches nothing. Ignored files, files outside the repository and the contents of submodules are never inputs, so keep the plan and the reports in ignored paths.
 
 `select` runs the configured `base-proof` command, so run it only on a checkout whose code you would run anyway.
 

@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 from passledger import __version__
 from passledger.config import Config
+from passledger.gitfs import link_target
 from passledger.imports import ImportGraph
 from passledger.patterns import declared, select
 
@@ -23,12 +24,14 @@ class Inputs:
     """
     Args:
         config: the repository's passledger configuration.
-        files: every repository-relative path of the working tree.
+        files: every repository-relative path of the tree the inputs describe.
+        links: path to link text of the symbolic links of that tree.
     """
 
-    def __init__(self, config: Config, files: set[str]) -> None:
+    def __init__(self, config: Config, files: set[str], links: dict[str, str]) -> None:
         self.config = config
         self.files = files
+        self.links = links
         self.sources = self._mirror_sources()
         self.graph = ImportGraph(config.root, files, config.python_roots)
         self._matches: dict[tuple[str, ...], tuple[str, ...]] = {}
@@ -57,17 +60,13 @@ class Inputs:
 
     def _with_targets(self, paths: Iterable[str]) -> tuple[str, ...]:
         found = set(paths)
-        root = self.config.root.resolve()
-        for path in list(found):
-            link = self.config.root / path
-            if not link.is_symlink():
-                continue
-            try:
-                target = link.resolve().relative_to(root).as_posix()
-            except ValueError:
-                continue
-            if target in self.files:
+        stack = list(found)
+        while stack:
+            path = stack.pop()
+            target = link_target(path, self.links[path]) if path in self.links else None
+            if target in self.files and target not in found:
                 found.add(target)
+                stack.append(target)
         return tuple(sorted(found))
 
     def _patterns(self, test: str) -> tuple[str, ...]:
