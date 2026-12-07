@@ -71,7 +71,9 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
 
     Returns:
         One result per known test file: passed only when every case of it
-        passed; a failed, errored or skipped case fails the whole file. A
+        passed; a failed, errored or skipped case fails the whole file and
+        every file holding a case of the same `classname`, as an inherited
+        test filed under its base file shares the child's classname. A
         failure no known file owns, on a test suite itself, in its failure
         counters, on a case placed outside `known` or on a case whose `file`,
         enclosing suite `file` and `classname` name different files, as for
@@ -100,19 +102,29 @@ def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str
     parents = {child: parent for parent in tree.iter() for child in parent}
     planned = set(known)
     by_file: dict[str, FileResult] = {}
+    placed: list[tuple[str, ET.Element, bool]] = []
     orphan_failure = False
     for case in tree.iter("testcase"):
         failed = any(child.tag in NOT_PASSED for child in case)
         owner, split = _place(case, parents, known, root)
-        orphan_failure = orphan_failure or (failed and split)
-        if owner not in planned:
-            orphan_failure = orphan_failure or failed
-            continue
-        result = by_file.setdefault(owner, FileResult())
-        result.cases += 1
-        result.duration += _duration(case)
-        result.passed = result.passed and not failed
+        orphan_failure = orphan_failure or (failed and (split or owner not in planned))
+        if owner in planned:
+            placed.append((owner, case, failed))
+            result = by_file.setdefault(owner, FileResult())
+            result.cases += 1
+            result.duration += _duration(case)
+            result.passed = result.passed and not failed
+    _fail_shared_classnames(by_file, placed)
     return by_file, orphan_failure
+
+
+def _fail_shared_classnames(by_file: dict[str, FileResult], placed: list[tuple[str, ET.Element, bool]]) -> None:
+    classes: dict[str, set[str]] = {}
+    for owner, case, _ in placed:
+        classes.setdefault(case.get("classname", ""), set()).add(owner)
+    failing = {case.get("classname", "") for _, case, failed in placed if failed} - {""}
+    for owner in {owner for classname in failing for owner in classes[classname]}:
+        by_file[owner].passed = False
 
 
 def _failed_suite(suite: ET.Element) -> bool:

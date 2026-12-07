@@ -11,17 +11,11 @@ REGULAR = "100644"
 EXECUTABLE = "100755"
 LINK = "120000"
 SYMLINK_DEPTH = 40
+HASH_BATCH = 500
 
 
-def _git(root: Path, *args: str, stdin: str | None = None) -> str:
-    return subprocess.run(
-        ["git", *args],
-        cwd=root,
-        input=stdin,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+def _git(root: Path, *args: str) -> str:
+    return os.fsdecode(subprocess.run(["git", *args], cwd=root, capture_output=True, check=True).stdout)
 
 
 def _z(output: str) -> list[str]:
@@ -70,10 +64,13 @@ def _on_disk(root: Path, paths: list[str]) -> dict[str, str]:
     links = {path for path in paths if (root / path).is_symlink()}
     found = {path: f"{LINK}:{hashlib.sha256(os.fsencode(os.readlink(root / path))).hexdigest()}" for path in links}
     files = [path for path in paths if path not in links and (root / path).is_file()]
-    if files:
-        hashes = _git(root, "hash-object", "--stdin-paths", stdin="\n".join(files) + "\n").split()
-        found.update({path: f"{_mode(root / path)}:{blob}" for path, blob in zip(files, hashes, strict=True)})
+    found.update({path: f"{_mode(root / path)}:{blob}" for path, blob in zip(files, _hashes(root, files), strict=True)})
     return found
+
+
+def _hashes(root: Path, files: list[str]) -> list[str]:
+    batches = (files[start : start + HASH_BATCH] for start in range(0, len(files), HASH_BATCH))
+    return [blob for batch in batches for blob in _git(root, "hash-object", "--", *batch).split()]
 
 
 def _mode(path: Path) -> str:

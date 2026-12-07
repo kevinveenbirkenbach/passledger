@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from passledger.config import Config
+from passledger.config import Config, inside
 from passledger.patterns import declared, matcher, select
 
 
 def _text(config: Config, path: str) -> str:
+    if not inside(config.root, config.root / path):
+        return ""
     try:
         return (config.root / path).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -67,7 +69,8 @@ def covers_findings(config: Config, files: set[str]) -> list[str]:
         One line per `covers:` value of any suite's test that matches no file.
     """
     findings = []
-    for test in select({glob for globs in config.suites.values() for glob in globs}, files):
+    tests = select({glob for globs in config.suites.values() for glob in globs}, files)
+    for test in (test for test in tests if inside(config.root, config.root / test)):
         for value in declared(config.root / test):
             pattern = matcher(value)
             if not any(pattern.search(path) for path in files):

@@ -37,8 +37,7 @@ class ImportGraph:
         if not self.tree.is_file(f"{package}/__init__.py"):
             return set()
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
-        candidates = (f"{package}/{name}" if name.endswith(".py") else f"{package}/{name}/__init__.py" for name in names)
-        return {candidate for candidate in candidates if self.tree.is_file(candidate)}
+        return set().union(*(self._module_files(package, [name.removesuffix(".py")]) for name in names))
 
     def _basedir(self, path: str) -> PurePosixPath:
         base = PurePosixPath(path).parent
@@ -46,12 +45,23 @@ class ImportGraph:
             base = base.parent
         return base
 
+    def conftests(self, path: str) -> set[str]:
+        """
+        Args:
+            path: a repository-relative file.
+
+        Returns:
+            Every `conftest.py` in a directory above it, as pytest runs them
+            before a test there.
+        """
+        candidates = ((parent / "conftest.py").as_posix() for parent in PurePosixPath(path).parents)
+        return {conftest for conftest in candidates if self.tree.is_file(conftest)}
+
     def _sys_path(self, path: str) -> list[PurePosixPath]:
-        conftests = [(parent / "conftest.py").as_posix() for parent in PurePosixPath(path).parents]
         return [
             *(PurePosixPath(root) for root in self.python_roots),
             self._basedir(path),
-            *(self._basedir(conftest) for conftest in conftests if self.tree.is_file(conftest)),
+            *(self._basedir(conftest) for conftest in self.conftests(path)),
         ]
 
     def _resolve(self, path: str, module: str | None, level: int, names: list[str]) -> set[str]:

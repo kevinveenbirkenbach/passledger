@@ -71,14 +71,16 @@ class Inputs:
             What decides the test's outcome besides the global inputs: its
             `covers:` values, or those of the first matching default rule when
             it declares none, and its own paths: the test, its mirrored sources
-            and its Python import closure, with every symbolic link passed and
+            and, for a Python test, every `conftest.py` above it and the import
+            closure of the test and those, with every symbolic link passed and
             every file reached; `parsed` is false when Python could not parse
             the test or a file of its closure, so the closure may miss imports.
         """
         if test not in self._needs:
             own = {test, *self.sources[test]}
             if test.endswith(".py"):
-                own |= self.graph.closure(test)
+                roots = {test, *self.graph.conftests(test)}
+                own |= roots.union(*map(self.graph.closure, roots))
             parsed = not own & self.graph.unparsed
             self._needs[test] = Needs(self._patterns(test), tuple(sorted(self.tree.inputs(own))), parsed)
         return self._needs[test]

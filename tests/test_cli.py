@@ -127,6 +127,13 @@ class SelectRecordTest(unittest.TestCase):
         (self.repo.root / "data/a.yml").chmod(0o755)
         self.assertEqual(self.repo.select(), ["tests/test_other.py"])
 
+    def test_change_a_conftest_imports_selects_the_python_tests_below(self):
+        self.repo.write({"support/__init__.py": "", "support/db.py": "OK = 1\n", "tests/conftest.py": "import support.db\n"})
+        self.repo.commit("conftest import")
+        self.pass_all()
+        self.repo.write({"support/db.py": "OK = 2\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
+
     def test_executable_bit_change_counts_without_core_filemode(self):
         self.repo.git("config", "core.filemode", "false")
         self.pass_all()

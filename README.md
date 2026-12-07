@@ -11,7 +11,7 @@ The fingerprint is a SHA-256 over the git modes and blob ids of:
 - the test file itself;
 - its **mirrored sources**, from the mirror rules of the configuration;
 - every file its **`covers:` directives** match, or, when it declares none, every file the inputs of the first matching **default rule** match;
-- for a Python test, its **static import closure** inside the repository, with the `__init__.py` of every package on the way and every direct submodule of a package it star-imports; absolute imports resolve from the `python-roots` and, as pytest's default import mode does, from the nearest directory without an `__init__.py` of the importing file and of every `conftest.py` above it; a test whose closure holds a file passledger's Python cannot parse always runs;
+- for a Python test, every **`conftest.py`** above it, as pytest runs them first, and the **static import closure** of the test and those inside the repository, with the `__init__.py` of every package on the way and every direct submodule of a package it star-imports; absolute imports resolve from the `python-roots` and, as pytest's default import mode does, from the nearest directory without an `__init__.py` of the importing file and of every `conftest.py` above it; a test whose closure holds a file passledger's Python cannot parse always runs;
 - the **global inputs** of the configuration;
 - the values of the configured **salt environment variables**, and the passledger version.
 
@@ -80,7 +80,7 @@ inputs = ["**"]
 | `python-roots` | directories absolute Python imports resolve from |
 | `base`, `base-proof` | a test whose fingerprint, computed over the files of `base`, equals its current one is skipped when `base-proof`, with `{sha}` replaced by the base commit, exits 0; it runs without a shell and sees the ledger path in `PASSLEDGER_DB`; `base` must not start with `-` |
 | `exempt` | regular expression; a source whose text matches it is exempt from the mirror duty of `lint` |
-| `baseline` | file listing sources allowed to lack their mirrored test; it may only shrink |
+| `baseline` | file inside the repository listing sources allowed to lack their mirrored test; it may only shrink |
 | `suite` | named sets of test globs |
 | `mirror` | a regular expression with named groups over source paths, and the test path they map to; a field may carry `:snake` (dashes become underscores) or `:pascal` (PascalCase) |
 | `default` | a regular expression with named groups over test paths, and the globs that are the inputs of a matching test without `covers:`; the first matching rule wins |
@@ -96,8 +96,8 @@ passledger record --suite unit-python --plan build/plan.json build/unit.xml
 | Command | Does |
 |---|---|
 | `select --suite S [--all] [--plan F] [PATH...]` | prints the test files to run; `--all` selects every test, `PATH` limits the suite |
-| `record --suite S --plan F REPORT...` | records a pass under the fingerprints of the plan `select` wrote for every test file whose cases all passed; a failed, errored or skipped case records nothing, a failure no planned file owns (on a test suite, in its failure counters, on a case placed outside the plan, on a case whose `file`, enclosing suite `file` and `classname` name different files) records nothing for its report, a test whose inputs changed since the plan records nothing, and a report older than the plan records nothing at all |
-| `lint` | fails a source without its mirrored test, an exemption beside a test, a stale baseline line, and a `covers:` value matching no file |
+| `record --suite S --plan F REPORT...` | records a pass under the fingerprints of the plan `select` wrote for every test file whose cases all passed; a failed, errored or skipped case records nothing for its file and for every file holding a case of the same `classname`, a failure no planned file owns (on a test suite, in its failure counters, on a case placed outside the plan, on a case whose `file`, enclosing suite `file` and `classname` name different files) records nothing for its report, a test whose inputs changed since the plan records nothing, and a report older than the plan records nothing at all |
+| `lint` | fails a source without its mirrored test, an exemption beside a test, a stale baseline line, and a `covers:` value matching no file; it never reads a file a link takes outside the repository |
 | `prune --older-than 30d` | deletes old pass rows |
 | `durations PATH...` | prints the last passing duration of test files as JSON |
 

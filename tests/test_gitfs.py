@@ -1,6 +1,7 @@
 import unittest
 
-from passledger.gitfs import Tree
+from passledger.gitfs import Tree, worktree_blobs
+from tests.repo import CONFIG, Repo
 
 LINKS = {
     "lib": "util",
@@ -44,3 +45,15 @@ class TreeTest(unittest.TestCase):
     def test_inputs_through_a_cycle_take_every_path_once(self):
         self.assertEqual(self.tree.inputs({"a"}), {"a", "b/c", "b/keep.txt"})
         self.assertEqual(self.tree.inputs({"loop"}), set(FILES))
+
+
+class WorktreeBlobsTest(unittest.TestCase):
+    def test_names_git_would_unquote_hash_their_own_content(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        names = ["\"a.py\"", "a.py\r", "-a.py"]
+        repo.write({name: "B = 2\n" for name in names})
+        blobs = worktree_blobs(repo.root)
+        for name in names:
+            with self.subTest(name):
+                self.assertNotEqual(blobs[name], blobs["a.py"])

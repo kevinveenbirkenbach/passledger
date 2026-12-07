@@ -30,7 +30,7 @@ FILES = {
     "shared/sub/__init__.py": "",
     "uses_vendor.py": "import vendor.mod\n",
 }
-LINKS = {"star/linked": "../shared/sub", "vendor": "../../outside"}
+LINKS = {"star/linked": "../shared/sub", "star/away": "../../outside", "vendor": "../../outside"}
 
 
 class ImportGraphTest(unittest.TestCase):
@@ -62,7 +62,7 @@ class ImportGraphTest(unittest.TestCase):
     def test_star_import_takes_every_direct_submodule(self):
         self.assertEqual(
             self.graph.closure("uses_star.py"),
-            {"star/__init__.py", "star/one.py", "star/inner/__init__.py", "star/linked/__init__.py"},
+            {"star/__init__.py", "star/one.py", "star/inner/__init__.py", "star/linked/__init__.py", "star/away"},
         )
 
     def test_import_through_a_link_leaving_the_tree_keeps_the_link(self):
@@ -73,6 +73,9 @@ class ImportGraphTest(unittest.TestCase):
 
     def test_absolute_import_resolves_beside_a_conftest_above(self):
         self.assertEqual(self.graph.closure("suite/unit/test_y.py"), {"suite/shared.py"})
+
+    def test_conftests_are_every_conftest_above(self):
+        self.assertEqual(self.graph.conftests("suite/unit/test_y.py"), {"suite/conftest.py"})
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

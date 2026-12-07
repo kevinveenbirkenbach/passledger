@@ -1,4 +1,6 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from tests.repo import CONFIG, Repo
 
@@ -64,3 +66,20 @@ class LintTest(unittest.TestCase):
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "", "baseline.txt": "src/a.py\n"}, config)
         self.assertEqual(code, 1)
         self.assertIn("src/a.py is listed but has a test", out[0])
+
+    def test_baseline_outside_the_repository_exits_2(self):
+        config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "../outside.txt"\n', 1)
+        code, _ = self.lint({"src/a.py": ""}, config)
+        self.assertEqual(code, 2)
+
+    def test_linked_test_outside_the_repository_is_not_read(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (Path(outside.name) / "secret.py").write_text("# covers: MARKER\n", encoding="utf-8")
+        repo = Repo({}, MIRROR)
+        self.addCleanup(repo.close)
+        (repo.root / "tests").mkdir()
+        (repo.root / "tests/test_x.py").symlink_to(Path(outside.name) / "secret.py")
+        repo.commit("link")
+        code, out, _ = repo.run("lint")
+        self.assertEqual((code, out), (0, ""))

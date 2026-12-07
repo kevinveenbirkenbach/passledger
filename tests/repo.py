@@ -83,7 +83,7 @@ class Repo:
         rows = []
         for path, ok in cases.items():
             body = "" if ok else "<failure message='boom'/>"
-            rows.append(f'<testcase classname="x" name="t" file="{path}" time="0.5">{body}</testcase>')
+            rows.append(f'<testcase classname="{path}" name="t" file="{path}" time="0.5">{body}</testcase>')
         report = self.root / "build" / name
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(f"<testsuites><testsuite>{''.join(rows)}</testsuite></testsuites>", encoding="utf-8")

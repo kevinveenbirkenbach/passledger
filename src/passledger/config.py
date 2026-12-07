@@ -136,6 +136,27 @@ def _text(table: dict, key: str) -> str | None:
     return value
 
 
+def inside(root: Path, path: Path) -> bool:
+    """
+    Args:
+        root: the repository root.
+        path: a path, possibly through symbolic links.
+
+    Returns:
+        Whether the file it reaches lies inside the repository.
+    """
+    return path.resolve().is_relative_to(root.resolve())
+
+
+def _baseline(table: dict, root: Path) -> Path | None:
+    baseline = _text(table, "baseline")
+    if not baseline:
+        return None
+    if not inside(root, root / baseline):
+        raise ConfigError("[tool.passledger] baseline must lie inside the repository")
+    return root / baseline
+
+
 def load(root: Path) -> Config:
     """
     Args:
@@ -145,7 +166,6 @@ def load(root: Path) -> Config:
         The `[tool.passledger]` table as a Config; `PASSLEDGER_DB` overrides its ledger path.
     """
     table = _table(root)
-    baseline = _text(table, "baseline")
     return Config(
         root=root,
         ledger=_ledger(table, root),
@@ -158,5 +178,5 @@ def load(root: Path) -> Config:
         base=_base(table),
         base_proof=_text(table, "base-proof"),
         exempt=_exempt(table),
-        baseline=root / baseline if baseline else None,
+        baseline=_baseline(table, root),
     )
