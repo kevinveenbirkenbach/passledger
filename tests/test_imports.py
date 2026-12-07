@@ -36,6 +36,10 @@ FILES = {
     "deep/pkg/test_a.py": "import helper\n",
     "deep/helper.py": "",
     "linked/test_z.py": "",
+    "unit/test_t.py": "import testlib.fake\n",
+    "unit/unit_fixtures.py": "",
+    "testlib/__init__.py": "",
+    "testlib/fake.py": "import unit_fixtures\n",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -53,7 +57,7 @@ class ImportGraphTest(unittest.TestCase):
         for path, text in FILES.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text, encoding="utf-8")
-        self.graph = ImportGraph(self.root, Tree(dict.fromkeys([*FILES, *LINKS], "blob"), LINKS), (".",))
+        self.graph = ImportGraph(self.root, Tree(dict.fromkeys([*FILES, *LINKS], "blob"), LINKS, self.root), (".",))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -109,6 +113,12 @@ class ImportGraphTest(unittest.TestCase):
 
     def test_package_init_linked_outside_the_tree_moves_the_import_base(self):
         self.assertEqual(self.graph.closure("deep/pkg/test_a.py"), {"deep/pkg/__init__.py", "deep/helper.py"})
+
+    def test_transitive_import_resolves_from_the_test_sys_path(self):
+        self.assertEqual(
+            self.graph.closure("unit/test_t.py"),
+            {"testlib/__init__.py", "testlib/fake.py", "unit/unit_fixtures.py"},
+        )
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from passledger.gitfs import Tree, worktree_blobs
 from tests.repo import CONFIG, Repo
@@ -13,26 +14,31 @@ LINKS = {
     "abs": "/etc/passwd",
     "a": "b",
     "b/c": "../a",
+    "home": "/srv/repo/real/impl.py",
+    "up": "../repo/./impl.py",
+    "away": "/srv/repo/../other/impl.py",
 }
 FILES = ["util/mod.py", "real/impl.py", "deep/er/keep.txt", "deep/impl.py", "impl.py", "b/keep.txt", *LINKS]
 
 
 class TreeTest(unittest.TestCase):
     def setUp(self):
-        self.tree = Tree(dict.fromkeys(FILES, "blob"), LINKS)
+        self.tree = Tree(dict.fromkeys(FILES, "blob"), LINKS, Path("/srv/repo"))
 
     def test_resolve_follows_links_component_by_component(self):
         cases = {
             "lib/mod.py": ("util/mod.py", ("lib",)),
             "lib/alias.py": ("real/impl.py", ("lib", "util/alias.py")),
             "helper.py": ("deep/impl.py", ("helper.py", "x")),
+            "home": ("real/impl.py", ("home",)),
+            "up": ("impl.py", ("up",)),
         }
         for path, expected in cases.items():
             with self.subTest(path):
                 self.assertEqual(self.tree.resolve(path), expected)
 
     def test_resolve_stops_where_the_kernel_stops(self):
-        for path in ("out/file.py", "abs", "a/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/keep.txt"):
+        for path in ("out/file.py", "abs", "away", "a/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/keep.txt"):
             with self.subTest(path):
                 self.assertIsNone(self.tree.resolve(path)[0])
 

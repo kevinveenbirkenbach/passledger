@@ -55,10 +55,11 @@ def _place(
     owners = _file_owners(case, parents, root)
     matches = _class_owners(case, known)
     by_class = max(matches, key=len) if matches else None
+    ambiguous = len(matches) > 1
     if not owners:
-        return by_class, len(matches) > 1
+        return by_class, ambiguous
     owner, *enclosing = owners
-    return owner, by_class not in (None, owner) or any(other != owner for other in enclosing)
+    return owner, ambiguous or by_class not in (None, owner) or any(other != owner for other in enclosing)
 
 
 def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, FileResult]:
@@ -77,26 +78,28 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         failure no known file owns, on a test suite itself, in its failure
         counters, on a case placed outside `known` or on a case whose `file`,
         enclosing suite `file` and `classname` name different files, as for
-        an inherited test, or without `file` whose `classname` fits several
-        known files, fails every file of that report.
+        an inherited test, or whose `classname` fits several known files,
+        fails every file of every report given.
     """
     by_file: dict[str, FileResult] = {}
+    unowned = False
     for report in reports:
-        for path, result in _report(report, known, root).items():
+        found, failed = _report(report, known, root)
+        unowned = unowned or failed
+        for path, result in found.items():
             total = by_file.setdefault(path, FileResult())
             total.passed = total.passed and result.passed
             total.cases += result.cases
             total.duration += result.duration
+    for result in by_file.values() if unowned else ():
+        result.passed = False
     return by_file
 
 
-def _report(report: Path, known: list[str], root: Path) -> dict[str, FileResult]:
+def _report(report: Path, known: list[str], root: Path) -> tuple[dict[str, FileResult], bool]:
     tree = ET.parse(report)
     by_file, orphan_failure = _cases(tree, known, root)
-    if orphan_failure or any(_failed_suite(suite) for suite in tree.iter() if suite.tag in SUITES):
-        for result in by_file.values():
-            result.passed = False
-    return by_file
+    return by_file, orphan_failure or any(_failed_suite(suite) for suite in tree.iter() if suite.tag in SUITES)
 
 
 def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str, FileResult], bool]:

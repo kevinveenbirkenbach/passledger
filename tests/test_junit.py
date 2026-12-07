@@ -20,6 +20,9 @@ REPORT = """<testsuites>
 </testsuites>
 """
 
+UNOWNED = '<testsuite><testcase classname="elsewhere" name="t"><failure/></testcase></testsuite>'
+SHARED = ["tests/test_a.py", "tests/test_a/TestX.py"]
+OWNED = '<testsuite><testcase classname="tests.test_a" name="t" time="1"/></testsuite>'
 
 ORPHANS = {
     "suite error": '<testsuite><error message="setup"/><testcase classname="tests.test_a" name="t" time="1"/></testsuite>',
@@ -44,11 +47,14 @@ ORPHANS = {
 
 class JunitTest(unittest.TestCase):
     def fold(self, xml):
+        return self.fold_planned(xml, ["tests/test_a.py", "tests/test_b.py"])
+
+    def fold_planned(self, xml, known):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             report = root / "r.xml"
             report.write_text(xml, encoding="utf-8")
-            return results([report], ["tests/test_a.py", "tests/test_b.py"], root)
+            return results([report], known, root)
 
     def test_a_failure_no_file_owns_fails_the_report(self):
         for name, xml in ORPHANS.items():
@@ -60,11 +66,23 @@ class JunitTest(unittest.TestCase):
             '<testsuite failures="1"><testcase classname="tests.test_a" name="ok" time="1"/>'
             '<testcase classname="tests.test_a.TestX" name="bad"><failure/></testcase></testsuite>'
         )
+        self.assertFalse(self.fold_planned(xml, SHARED)["tests/test_a.py"].passed)
+
+    def test_a_filed_failure_whose_classname_fits_two_files_fails_the_report(self):
+        xml = (
+            '<testsuite failures="1"><testcase classname="tests.test_a" name="own" file="tests/test_a.py" time="1"/>'
+            '<testcase classname="tests.test_a.TestX" name="inherited" file="tests/test_a/TestX.py">'
+            "<failure/></testcase></testsuite>"
+        )
+        self.assertFalse(self.fold_planned(xml, SHARED)["tests/test_a.py"].passed)
+
+    def test_an_unowned_failure_in_one_report_fails_the_other_reports(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            report = root / "r.xml"
-            report.write_text(xml, encoding="utf-8")
-            by_file = results([report], ["tests/test_a.py", "tests/test_a/TestX.py"], root)
+            unowned, owned = root / "a.xml", root / "b.xml"
+            unowned.write_text(UNOWNED, encoding="utf-8")
+            owned.write_text(OWNED, encoding="utf-8")
+            by_file = results([unowned, owned], ["tests/test_a.py", "tests/test_b.py"], root)
         self.assertFalse(by_file["tests/test_a.py"].passed)
 
     def test_counted_failures_of_owned_cases_fail_only_their_file(self):

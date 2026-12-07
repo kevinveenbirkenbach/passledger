@@ -63,7 +63,7 @@ def current(config: Config, suite: str, scope: list[str]) -> dict[str, str]:
 
 
 def _fingerprinter(config: Config, blobs: dict[str, str], links: dict[str, str]) -> Fingerprinter:
-    return Fingerprinter(Inputs(config, Tree(blobs, links)), blobs, config.salt_env)
+    return Fingerprinter(Inputs(config, Tree(blobs, links, config.root)), blobs, config.salt_env)
 
 
 def _base(config: Config) -> Fingerprinter | None:

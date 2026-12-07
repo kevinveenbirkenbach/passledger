@@ -19,7 +19,7 @@ class ImportGraph:
         self.tree = tree
         self.python_roots = python_roots
         self.unparsed: set[str] = set()
-        self._direct: dict[str, set[str]] = {}
+        self._direct: dict[tuple[str, tuple[PurePosixPath, ...]], set[str]] = {}
 
     def _module_files(self, base: PurePosixPath, parts: list[str]) -> set[str]:
         found = set()
@@ -68,15 +68,16 @@ class ImportGraph:
             *(self._basedir(conftest) for conftest in self.conftests(path)),
         ]
 
-    def _resolve(self, path: str, module: str | None, level: int, names: list[str]) -> set[str]:
+    def _bases(self, path: str, extra: tuple[PurePosixPath, ...], level: int) -> list[PurePosixPath]:
+        if not level:
+            return [*self._sys_path(path), *extra]
+        base = PurePosixPath(path).parent
+        for _ in range(level - 1):
+            base = base.parent
+        return [base]
+
+    def _resolve(self, bases: list[PurePosixPath], module: str | None, names: list[str]) -> set[str]:
         parts = module.split(".") if module else []
-        if level:
-            base = PurePosixPath(path).parent
-            for _ in range(level - 1):
-                base = base.parent
-            bases = [base]
-        else:
-            bases = self._sys_path(path)
         found = set()
         for base in bases:
             found |= self._module_files(base, parts)
@@ -87,10 +88,12 @@ class ImportGraph:
                     found |= self._module_files(base, [*parts, name])
         return found
 
-    def direct(self, path: str) -> set[str]:
+    def direct(self, path: str, extra: tuple[PurePosixPath, ...]) -> set[str]:
         """
         Args:
             path: a repository-relative `.py` file.
+            extra: further `sys.path` entries absolute imports resolve from,
+                those of the test that imports the file.
 
         Returns:
             The repository files its import statements name, as paths that
@@ -106,8 +109,8 @@ class ImportGraph:
             `pytest_plugins` other than in plain assignments of a literal
             string or sequence of strings, is added to `unparsed`.
         """
-        if path in self._direct:
-            return self._direct[path]
+        if (path, extra) in self._direct:
+            return self._direct[path, extra]
         deps: set[str] = set()
         try:
             tree = ast.parse((self.root / path).read_bytes())
@@ -117,20 +120,20 @@ class ImportGraph:
             tree = None
             self.unparsed.add(path)
         for node in ast.walk(tree) if tree else ():
-            deps |= self._node(path, node)
+            deps |= self._node(path, extra, node)
         plugins = _plugins(tree) if tree else []
         if plugins is None:
             self.unparsed.add(path)
-        deps |= set().union(*(self._resolve(path, name, 0, []) for name in plugins or []))
+        deps |= set().union(*(self._resolve(self._bases(path, extra, 0), name, []) for name in plugins or []))
         deps.discard(path)
-        self._direct[path] = deps
+        self._direct[path, extra] = deps
         return deps
 
-    def _node(self, path: str, node: ast.AST) -> set[str]:
+    def _node(self, path: str, extra: tuple[PurePosixPath, ...], node: ast.AST) -> set[str]:
         if isinstance(node, ast.Import):
-            return set().union(*(self._resolve(path, alias.name, 0, []) for alias in node.names))
+            return set().union(*(self._resolve(self._bases(path, extra, 0), alias.name, []) for alias in node.names))
         if isinstance(node, ast.ImportFrom):
-            return self._resolve(path, node.module, node.level, [alias.name for alias in node.names])
+            return self._resolve(self._bases(path, extra, node.level), node.module, [alias.name for alias in node.names])
         return set()
 
     def _packages(self, path: str) -> set[str]:
@@ -146,12 +149,15 @@ class ImportGraph:
             Every repository file it imports, directly or through others, and
             the `__init__.py` of every package that holds the file or one of
             those imports, as Python runs them on import; never the file itself.
+            An absolute import in any of them resolves from the `sys.path`
+            entries of the file as well, since the test run put them there.
         """
+        extra = tuple(self._sys_path(path))
         seen: set[str] = set()
         stack = [path]
         while stack:
             current = stack.pop()
-            for dep in self.direct(current) | self._packages(current):
+            for dep in self.direct(current, extra) | self._packages(current):
                 if dep not in seen:
                     seen.add(dep)
                     stack.append(dep)
