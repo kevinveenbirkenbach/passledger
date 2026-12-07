@@ -45,7 +45,7 @@ class ImportGraph:
 
     def _basedir(self, path: str) -> PurePosixPath:
         base = PurePosixPath(path).parent
-        while base != PurePosixPath(".") and self.tree.is_file((base / "__init__.py").as_posix()):
+        while base != PurePosixPath(".") and self._loads((base / "__init__.py").as_posix()):
             base = base.parent
         return base
 
@@ -100,9 +100,10 @@ class ImportGraph:
             put them on `sys.path`, from the nearest enclosing directory
             without an `__init__.py` of the file and of every `conftest.py`
             above it; a star import of a package takes every direct
-            submodule, since `__all__` may load any; a `pytest_plugins`
-            assignment counts as absolute imports of the modules it names. A
-            file Python cannot parse, or whose `pytest_plugins` is no literal
+            submodule, since `__all__` may load any; `pytest_plugins` counts
+            as absolute imports of the modules it names, a string split on
+            commas as pytest does. A file Python cannot parse, or that uses
+            `pytest_plugins` other than in plain assignments of a literal
             string or sequence of strings, is added to `unparsed`.
         """
         if path in self._direct:
@@ -117,6 +118,10 @@ class ImportGraph:
             self.unparsed.add(path)
         for node in ast.walk(tree) if tree else ():
             deps |= self._node(path, node)
+        plugins = _plugins(tree) if tree else []
+        if plugins is None:
+            self.unparsed.add(path)
+        deps |= set().union(*(self._resolve(path, name, 0, []) for name in plugins or []))
         deps.discard(path)
         self._direct[path] = deps
         return deps
@@ -126,11 +131,7 @@ class ImportGraph:
             return set().union(*(self._resolve(path, alias.name, 0, []) for alias in node.names))
         if isinstance(node, ast.ImportFrom):
             return self._resolve(path, node.module, node.level, [alias.name for alias in node.names])
-        plugins = _plugins(node)
-        if plugins is None:
-            self.unparsed.add(path)
-            return set()
-        return set().union(*(self._resolve(path, name, 0, []) for name in plugins))
+        return set()
 
     def _packages(self, path: str) -> set[str]:
         inits = ((parent / "__init__.py").as_posix() for parent in PurePosixPath(path).parents)
@@ -163,14 +164,33 @@ def _assigns_plugins(node: ast.AST) -> bool:
     return any(isinstance(target, ast.Name) and target.id == "pytest_plugins" for target in targets)
 
 
-def _plugins(node: ast.AST) -> list[str] | None:
-    if not _assigns_plugins(node):
-        return []
+def _specs(value: ast.expr | None) -> list[str] | None:
     try:
-        value = ast.literal_eval(node.value)
+        literal = ast.literal_eval(value)
     except (ValueError, TypeError, SyntaxError):
         return None
-    names = [value] if isinstance(value, str) else value
-    if isinstance(names, (list, tuple)) and all(isinstance(name, str) for name in names):
-        return list(names)
+    specs = [literal] if isinstance(literal, str) else literal
+    if isinstance(specs, (list, tuple)) and all(isinstance(spec, str) for spec in specs):
+        return list(specs)
     return None
+
+
+def _plugin_names(value: ast.expr | None) -> list[str] | None:
+    specs = _specs(value)
+    if specs is None:
+        return None
+    return [name.strip() for spec in specs for name in spec.split(",") if name.strip()]
+
+
+def _plain_assigns(tree: ast.AST) -> list[ast.Assign | ast.AnnAssign] | None:
+    uses = sum(1 for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id == "pytest_plugins")
+    assigns = [node for node in ast.walk(tree) if _assigns_plugins(node)]
+    return assigns if len(assigns) == uses else None
+
+
+def _plugins(tree: ast.AST) -> list[str] | None:
+    assigns = _plain_assigns(tree)
+    names = [_plugin_names(node.value) for node in assigns or []]
+    if assigns is None or None in names:
+        return None
+    return [name for found in names for name in found]

@@ -55,6 +55,18 @@ class JunitTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self.fold(xml)["tests/test_a.py"].passed)
 
+    def test_a_failure_whose_classname_fits_two_files_fails_the_report(self):
+        xml = (
+            '<testsuite failures="1"><testcase classname="tests.test_a" name="ok" time="1"/>'
+            '<testcase classname="tests.test_a.TestX" name="bad"><failure/></testcase></testsuite>'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "r.xml"
+            report.write_text(xml, encoding="utf-8")
+            by_file = results([report], ["tests/test_a.py", "tests/test_a/TestX.py"], root)
+        self.assertFalse(by_file["tests/test_a.py"].passed)
+
     def test_counted_failures_of_owned_cases_fail_only_their_file(self):
         xml = (
             '<testsuite failures="1"><testcase classname="tests.test_a" name="t"><failure/></testcase>'

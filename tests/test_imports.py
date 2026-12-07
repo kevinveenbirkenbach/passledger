@@ -31,6 +31,10 @@ FILES = {
     "uses_vendor.py": "import vendor.mod\n",
     "plugged.py": 'pytest_plugins = ["pkg.d"]\n',
     "plugged_dynamic.py": "pytest_plugins = make()\n",
+    "plugged_csv.py": 'pytest_plugins = "pkg.d, pkg.b"\n',
+    "plugged_aug.py": 'pytest_plugins = []\npytest_plugins += ["pkg.d"]\n',
+    "deep/pkg/test_a.py": "import helper\n",
+    "deep/helper.py": "",
     "linked/test_z.py": "",
 }
 LINKS = {
@@ -38,6 +42,7 @@ LINKS = {
     "star/away": "../../outside",
     "vendor": "../../outside",
     "linked/conftest.py": "../../away.py",
+    "deep/pkg/__init__.py": "../../../outside/__init__.py",
 }
 
 
@@ -94,6 +99,16 @@ class ImportGraphTest(unittest.TestCase):
     def test_pytest_plugins_that_is_no_literal_is_unparsed(self):
         self.graph.closure("plugged_dynamic.py")
         self.assertEqual(self.graph.unparsed, {"plugged_dynamic.py"})
+
+    def test_pytest_plugins_string_splits_on_commas(self):
+        self.assertEqual(self.graph.closure("plugged_csv.py"), {"pkg/__init__.py", "pkg/b.py", "pkg/d.py"})
+
+    def test_pytest_plugins_changed_after_assignment_is_unparsed(self):
+        self.graph.closure("plugged_aug.py")
+        self.assertEqual(self.graph.unparsed, {"plugged_aug.py"})
+
+    def test_package_init_linked_outside_the_tree_moves_the_import_base(self):
+        self.assertEqual(self.graph.closure("deep/pkg/test_a.py"), {"deep/pkg/__init__.py", "deep/helper.py"})
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

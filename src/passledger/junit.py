@@ -44,19 +44,19 @@ def _file_owners(case: ET.Element, parents: dict[ET.Element, ET.Element], root: 
     return owners
 
 
-def _class_owner(case: ET.Element, known: list[str]) -> str | None:
+def _class_owners(case: ET.Element, known: list[str]) -> list[str]:
     classname = case.get("classname", "")
-    matches = [p for p in known if classname == _dotted(p) or classname.startswith(_dotted(p) + ".")]
-    return max(matches, key=len) if matches else None
+    return [p for p in known if classname == _dotted(p) or classname.startswith(_dotted(p) + ".")]
 
 
 def _place(
     case: ET.Element, parents: dict[ET.Element, ET.Element], known: list[str], root: Path
 ) -> tuple[str | None, bool]:
     owners = _file_owners(case, parents, root)
-    by_class = _class_owner(case, known)
+    matches = _class_owners(case, known)
+    by_class = max(matches, key=len) if matches else None
     if not owners:
-        return by_class, False
+        return by_class, len(matches) > 1
     owner, *enclosing = owners
     return owner, by_class not in (None, owner) or any(other != owner for other in enclosing)
 
@@ -77,7 +77,8 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         failure no known file owns, on a test suite itself, in its failure
         counters, on a case placed outside `known` or on a case whose `file`,
         enclosing suite `file` and `classname` name different files, as for
-        an inherited test, fails every file of that report.
+        an inherited test, or without `file` whose `classname` fits several
+        known files, fails every file of that report.
     """
     by_file: dict[str, FileResult] = {}
     for report in reports:
