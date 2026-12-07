@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -41,6 +42,14 @@ class TreeTest(unittest.TestCase):
         for path in ("out/file.py", "abs", "away", "a/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/keep.txt"):
             with self.subTest(path):
                 self.assertIsNone(self.tree.resolve(path)[0])
+
+    def test_resolve_comes_back_through_an_alias_of_the_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            repo.mkdir()
+            Path(tmp, "alias").symlink_to(repo)
+            tree = Tree(dict.fromkeys(["src/real.py", "helpers.py"], "blob"), {"helpers.py": f"{tmp}/alias/src/real.py"}, repo)
+            self.assertEqual(tree.resolve("helpers.py"), ("src/real.py", ("helpers.py",)))
 
     def test_inputs_hold_the_links_passed_and_the_file_reached(self):
         self.assertEqual(self.tree.inputs({"lib/alias.py"}), {"lib", "util/alias.py", "real/impl.py"})

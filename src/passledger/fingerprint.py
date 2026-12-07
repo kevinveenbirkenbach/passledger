@@ -80,7 +80,7 @@ class Inputs:
             own = {test, *self.sources[test]}
             if test.endswith(".py"):
                 roots = {test, *self.graph.conftests(test)}
-                own |= roots.union(*map(self.graph.closure, roots))
+                own |= roots.union(*(self.graph.closure(root, test) for root in roots))
             parsed = not own & self.graph.unparsed
             self._needs[test] = Needs(self._patterns(test), tuple(sorted(self.tree.inputs(own))), parsed)
         return self._needs[test]

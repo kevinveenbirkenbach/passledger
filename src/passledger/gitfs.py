@@ -5,7 +5,7 @@ import os
 import stat
 import subprocess
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 REGULAR = "100644"
 EXECUTABLE = "100755"
@@ -142,18 +142,18 @@ class Tree:
     Args:
         blobs: path to id of every file and symbolic link of one tree, as git stores them.
         links: path to link text of the symbolic links among them.
-        root: the repository root on disk, where an absolute link or a `..`
-            above the root may come back into the tree.
+        root: the repository root on disk, where a path that an absolute link
+            or a `..` above the root takes outside may come back into the tree.
     """
 
     blobs: dict[str, str]
     links: dict[str, str]
     root: Path
     _dirs: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
-    _roots: set[tuple[str, ...]] = field(default_factory=set, init=False, repr=False)
+    _real: PurePosixPath = field(default_factory=PurePosixPath, init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._roots = {tuple(_parts(str(self.root.absolute()))), tuple(_parts(str(self.root.resolve())))}
+        self._real = PurePosixPath(os.path.realpath(self.root))
         for path in self.blobs:
             parts = path.split("/")
             for depth in range(len(parts)):
@@ -169,10 +169,11 @@ class Tree:
             its root, resolving every symbolic link component by component
             from the tree's own link texts, and the links passed on the way.
             Outside the repository, where an absolute link or a `..` above
-            the root leads, the path is followed by name only, and it comes
-            back into the tree where it meets the root by its own path or its
-            real one. The path is None when it ends outside the repository or
-            passes more than 40 links, as the kernel stops there.
+            the root leads, every step is resolved on the filesystem, and the
+            path comes back into the tree where that real position lies
+            inside the root's real path. The path is None when it ends outside
+            the repository or passes more than 40 links, as the kernel stops
+            there.
         """
         pending = _parts(path)
         done: list[str] = []
@@ -181,11 +182,13 @@ class Tree:
         while pending:
             part = pending.pop(0)
             if outside is not None:
-                outside = self._outside(outside, part)
+                outside, back = self._outside(outside, part)
+                pending[:0] = back
             elif part == ".." and done:
                 done.pop()
             elif part == "..":
-                outside = self._outside(_parts(str(self.root.resolve())), part)
+                outside, back = self._outside(list(self._real.parts[1:]), part)
+                pending[:0] = back
             elif (here := "/".join([*done, part])) in self.links:
                 passed.append(here)
                 if len(passed) > SYMLINK_DEPTH:
@@ -197,9 +200,12 @@ class Tree:
                 done.append(part)
         return (None if outside is not None else "/".join(done)), tuple(passed)
 
-    def _outside(self, position: list[str], part: str) -> list[str] | None:
-        moved = position[:-1] if part == ".." else [*position, part]
-        return None if tuple(moved) in self._roots else moved
+    def _outside(self, position: list[str], part: str) -> tuple[list[str] | None, list[str]]:
+        moved = PurePosixPath("/", *position, part)
+        real = self._real if moved == self._real else PurePosixPath(os.path.realpath(moved))
+        if real.is_relative_to(self._real):
+            return None, list(real.relative_to(self._real).parts)
+        return list(real.parts[1:]), []
 
     def is_file(self, path: str) -> bool:
         """

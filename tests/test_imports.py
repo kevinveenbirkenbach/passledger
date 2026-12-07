@@ -40,6 +40,9 @@ FILES = {
     "unit/unit_fixtures.py": "",
     "testlib/__init__.py": "",
     "testlib/fake.py": "import unit_fixtures\n",
+    "fixt/conftest.py": "import factories\n",
+    "fixt/unit/test_f.py": "",
+    "fixt/unit/factories.py": "",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -64,32 +67,32 @@ class ImportGraphTest(unittest.TestCase):
 
     def test_closure_follows_relative_absolute_and_transitive_imports(self):
         self.assertEqual(
-            self.graph.closure("pkg/a.py"),
+            self.graph.closure("pkg/a.py", "pkg/a.py"),
             {"pkg/__init__.py", "pkg/b.py", "pkg/d.py", "pkg/sub/__init__.py", "pkg/sub/c.py"},
         )
 
     def test_stdlib_imports_add_only_their_package(self):
-        self.assertEqual(self.graph.closure("pkg/d.py"), {"pkg/__init__.py"})
+        self.assertEqual(self.graph.closure("pkg/d.py", "pkg/d.py"), {"pkg/__init__.py"})
         self.assertEqual(self.graph.unparsed, set())
 
     def test_unparsable_file_is_marked(self):
-        self.graph.closure("lone.py")
+        self.graph.closure("lone.py", "lone.py")
         self.assertEqual(self.graph.unparsed, {"lone.py"})
 
     def test_star_import_takes_every_direct_submodule(self):
         self.assertEqual(
-            self.graph.closure("uses_star.py"),
+            self.graph.closure("uses_star.py", "uses_star.py"),
             {"star/__init__.py", "star/one.py", "star/inner/__init__.py", "star/linked/__init__.py", "star/away"},
         )
 
     def test_import_through_a_link_leaving_the_tree_keeps_the_link(self):
-        self.assertEqual(self.graph.closure("uses_vendor.py"), {"vendor"})
+        self.assertEqual(self.graph.closure("uses_vendor.py", "uses_vendor.py"), {"vendor"})
 
     def test_absolute_import_resolves_beside_a_file_outside_packages(self):
-        self.assertEqual(self.graph.closure("loose/test_x.py"), {"loose/helpers.py"})
+        self.assertEqual(self.graph.closure("loose/test_x.py", "loose/test_x.py"), {"loose/helpers.py"})
 
     def test_absolute_import_resolves_beside_a_conftest_above(self):
-        self.assertEqual(self.graph.closure("suite/unit/test_y.py"), {"suite/shared.py"})
+        self.assertEqual(self.graph.closure("suite/unit/test_y.py", "suite/unit/test_y.py"), {"suite/shared.py"})
 
     def test_conftests_are_every_conftest_above(self):
         self.assertEqual(self.graph.conftests("suite/unit/test_y.py"), {"suite/conftest.py"})
@@ -98,30 +101,33 @@ class ImportGraphTest(unittest.TestCase):
         self.assertEqual(self.graph.conftests("linked/test_z.py"), {"linked/conftest.py"})
 
     def test_pytest_plugins_count_as_imports(self):
-        self.assertEqual(self.graph.closure("plugged.py"), {"pkg/__init__.py", "pkg/d.py"})
+        self.assertEqual(self.graph.closure("plugged.py", "plugged.py"), {"pkg/__init__.py", "pkg/d.py"})
 
     def test_pytest_plugins_that_is_no_literal_is_unparsed(self):
-        self.graph.closure("plugged_dynamic.py")
+        self.graph.closure("plugged_dynamic.py", "plugged_dynamic.py")
         self.assertEqual(self.graph.unparsed, {"plugged_dynamic.py"})
 
     def test_pytest_plugins_string_splits_on_commas(self):
-        self.assertEqual(self.graph.closure("plugged_csv.py"), {"pkg/__init__.py", "pkg/b.py", "pkg/d.py"})
+        self.assertEqual(self.graph.closure("plugged_csv.py", "plugged_csv.py"), {"pkg/__init__.py", "pkg/b.py", "pkg/d.py"})
 
     def test_pytest_plugins_changed_after_assignment_is_unparsed(self):
-        self.graph.closure("plugged_aug.py")
+        self.graph.closure("plugged_aug.py", "plugged_aug.py")
         self.assertEqual(self.graph.unparsed, {"plugged_aug.py"})
 
     def test_package_init_linked_outside_the_tree_moves_the_import_base(self):
-        self.assertEqual(self.graph.closure("deep/pkg/test_a.py"), {"deep/pkg/__init__.py", "deep/helper.py"})
+        self.assertEqual(self.graph.closure("deep/pkg/test_a.py", "deep/pkg/test_a.py"), {"deep/pkg/__init__.py", "deep/helper.py"})
 
     def test_transitive_import_resolves_from_the_test_sys_path(self):
         self.assertEqual(
-            self.graph.closure("unit/test_t.py"),
+            self.graph.closure("unit/test_t.py", "unit/test_t.py"),
             {"testlib/__init__.py", "testlib/fake.py", "unit/unit_fixtures.py"},
         )
 
+    def test_conftest_closure_resolves_from_the_test_sys_path(self):
+        self.assertEqual(self.graph.closure("fixt/conftest.py", "fixt/unit/test_f.py"), {"fixt/unit/factories.py"})
+
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(
-            self.graph.closure("app/tests/test_a.py"),
+            self.graph.closure("app/tests/test_a.py", "app/tests/test_a.py"),
             {"app/__init__.py", "app/mod.py", "app/tests/__init__.py"},
         )

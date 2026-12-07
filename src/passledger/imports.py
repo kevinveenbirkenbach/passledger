@@ -140,19 +140,21 @@ class ImportGraph:
         inits = ((parent / "__init__.py").as_posix() for parent in PurePosixPath(path).parents)
         return {init for init in inits if self._loads(init)}
 
-    def closure(self, path: str) -> set[str]:
+    def closure(self, path: str, test: str) -> set[str]:
         """
         Args:
             path: a repository-relative `.py` file.
+            test: the test the run loads it for, the file itself or a test
+                below a `conftest.py`.
 
         Returns:
             Every repository file it imports, directly or through others, and
             the `__init__.py` of every package that holds the file or one of
             those imports, as Python runs them on import; never the file itself.
             An absolute import in any of them resolves from the `sys.path`
-            entries of the file as well, since the test run put them there.
+            entries of the test as well, since the test run put them there.
         """
-        extra = tuple(self._sys_path(path))
+        extra = tuple(self._sys_path(test))
         seen: set[str] = set()
         stack = [path]
         while stack:

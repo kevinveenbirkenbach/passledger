@@ -50,11 +50,15 @@ class JunitTest(unittest.TestCase):
         return self.fold_planned(xml, ["tests/test_a.py", "tests/test_b.py"])
 
     def fold_planned(self, xml, known):
+        return self.fold_reports([xml], known)
+
+    def fold_reports(self, xmls, known):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            report = root / "r.xml"
-            report.write_text(xml, encoding="utf-8")
-            return results([report], known, root)
+            reports = [root / f"r{index}.xml" for index in range(len(xmls))]
+            for report, xml in zip(reports, xmls, strict=True):
+                report.write_text(xml, encoding="utf-8")
+            return results(reports, known, root)
 
     def test_a_failure_no_file_owns_fails_the_report(self):
         for name, xml in ORPHANS.items():
@@ -77,12 +81,16 @@ class JunitTest(unittest.TestCase):
         self.assertFalse(self.fold_planned(xml, SHARED)["tests/test_a.py"].passed)
 
     def test_an_unowned_failure_in_one_report_fails_the_other_reports(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            unowned, owned = root / "a.xml", root / "b.xml"
-            unowned.write_text(UNOWNED, encoding="utf-8")
-            owned.write_text(OWNED, encoding="utf-8")
-            by_file = results([unowned, owned], ["tests/test_a.py", "tests/test_b.py"], root)
+        by_file = self.fold_reports([UNOWNED, OWNED], ["tests/test_a.py", "tests/test_b.py"])
+        self.assertFalse(by_file["tests/test_a.py"].passed)
+
+    def test_a_failing_classname_in_one_report_fails_its_owner_in_another(self):
+        inherited = (
+            '<testsuite failures="1"><testcase classname="Tests.A" name="inherited" file="tests/test_b.py">'
+            "<failure/></testcase></testsuite>"
+        )
+        own = '<testsuite><testcase classname="Tests.A" name="own" file="tests/test_a.py" time="1"/></testsuite>'
+        by_file = self.fold_reports([inherited, own], ["tests/test_a.py", "tests/test_b.py"])
         self.assertFalse(by_file["tests/test_a.py"].passed)
 
     def test_counted_failures_of_owned_cases_fail_only_their_file(self):
