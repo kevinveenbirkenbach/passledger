@@ -129,6 +129,13 @@ def _base(table: dict) -> str | None:
     return base
 
 
+def _text(table: dict, key: str) -> str | None:
+    value = table.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ConfigError(f"[tool.passledger] {key} must be a string")
+    return value
+
+
 def load(root: Path) -> Config:
     """
     Args:
@@ -138,7 +145,7 @@ def load(root: Path) -> Config:
         The `[tool.passledger]` table as a Config; `PASSLEDGER_DB` overrides its ledger path.
     """
     table = _table(root)
-    baseline = table.get("baseline")
+    baseline = _text(table, "baseline")
     return Config(
         root=root,
         ledger=_ledger(table, root),
@@ -149,7 +156,7 @@ def load(root: Path) -> Config:
         salt_env=_strings(table, "salt-env"),
         python_roots=_strings(table, "python-roots") or (".",),  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
         base=_base(table),
-        base_proof=table.get("base-proof"),
+        base_proof=_text(table, "base-proof"),
         exempt=_exempt(table),
         baseline=root / baseline if baseline else None,
     )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import posixpath
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -34,7 +35,7 @@ def _owner(case: ET.Element, parents: dict[ET.Element, ET.Element], known: list[
                     return path.relative_to(root).as_posix()
                 except ValueError:
                     return None
-            return PurePosixPath(file).as_posix()
+            return posixpath.normpath(PurePosixPath(file).as_posix())
         node = parents.get(node)
     classname = case.get("classname", "")
     matches = [p for p in known if classname == _dotted(p) or classname.startswith(_dotted(p) + ".")]
@@ -50,10 +51,11 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         root: the repository root, to relativise absolute `file` attributes.
 
     Returns:
-        One result per test file: passed only when every case of it passed;
-        a failed, errored or skipped case fails the whole file. A failure no
-        file can own, on a test suite itself, in its failure counters or on
-        an unplaceable case, fails every file of that report.
+        One result per known test file: passed only when every case of it
+        passed; a failed, errored or skipped case fails the whole file. A
+        failure no known file owns, on a test suite itself, in its failure
+        counters or on a case placed outside `known`, fails every file of
+        that report.
     """
     by_file: dict[str, FileResult] = {}
     for report in reports:
@@ -76,12 +78,13 @@ def _report(report: Path, known: list[str], root: Path) -> dict[str, FileResult]
 
 def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str, FileResult], bool]:
     parents = {child: parent for parent in tree.iter() for child in parent}
+    planned = set(known)
     by_file: dict[str, FileResult] = {}
     orphan_failure = False
     for case in tree.iter("testcase"):
         failed = any(child.tag in NOT_PASSED for child in case)
         owner = _owner(case, parents, known, root)
-        if owner is None:
+        if owner not in planned:
             orphan_failure = orphan_failure or failed
             continue
         result = by_file.setdefault(owner, FileResult())

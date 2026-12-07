@@ -104,6 +104,30 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"src/util/helper.py": "VALUE = 3\n"})
         self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_link.py"])
 
+    def test_import_through_a_directory_symlink_selects_its_test_when_the_target_changes(self):
+        (self.repo.root / "src/lib").symlink_to("util")
+        self.repo.write({"tests/test_dirlink.py": "from src.lib.helper import VALUE\n"})
+        self.repo.commit("directory link")
+        self.pass_all()
+        self.repo.write({"src/util/helper.py": "VALUE = 3\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_dirlink.py"])
+
+    def test_record_skips_tests_whose_inputs_changed_since_the_plan(self):
+        plan = self.repo.root / "build" / "plan.json"
+        selected = self.repo.select("--plan", str(plan))
+        self.repo.write({"src/util/helper.py": "VALUE = 2\n"})
+        report = self.repo.junit("unit.xml", dict.fromkeys(selected, True))
+        _, _, err = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertIn("inputs changed since the plan, not recorded: tests/test_calc.py", err)
+        self.repo.write({"src/util/helper.py": "VALUE = 1\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
+
+    def test_test_python_cannot_parse_always_runs(self):
+        self.repo.write({"tests/test_broken.py": "def (:\n"})
+        self.repo.commit("broken")
+        self.pass_all()
+        self.assertEqual(self.repo.select(), ["tests/test_broken.py"])
+
     def test_fingerprint_survives_a_checkout_round_trip(self):
         self.pass_all()
         self.repo.git("checkout", "-q", "-b", "other")
@@ -177,6 +201,14 @@ class BaseProofTest(unittest.TestCase):
         code, _, err = repo.run("select", "--suite", "unit")
         self.assertEqual(code, 2)
         self.assertIn("must be a git ref", err)
+
+    def test_base_proof_that_is_no_string_exits_2(self):
+        config = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "main"\nbase-proof = ["true"]\n', 1)
+        repo = Repo(FILES, config)
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("base-proof must be a string", err)
 
 
 class DefaultRuleTest(unittest.TestCase):

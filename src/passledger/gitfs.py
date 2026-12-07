@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import os
 import subprocess
 from pathlib import Path
 
@@ -31,7 +33,8 @@ def worktree_blobs(root: Path) -> dict[str, str]:
     Returns:
         Path to git blob id of every tracked and untracked, not ignored file
         as it is on disk: the index answers for unchanged files, `git
-        hash-object` hashes the modified and untracked rest.
+        hash-object` hashes the modified and untracked rest, and a modified
+        or untracked symbolic link is identified by the text it points to.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
@@ -43,11 +46,40 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         set(_z(_git(root, "ls-files", "-m", "-z")))
         | set(_z(_git(root, "ls-files", "-o", "--exclude-standard", "-z")))
     )
-    changed = [path for path in changed if (root / path).is_file()]
+    links = {path for path in changed if (root / path).is_symlink()}
+    blobs.update({path: "link:" + hashlib.sha256(os.fsencode(os.readlink(root / path))).hexdigest() for path in links})
+    changed = [path for path in changed if path not in links and (root / path).is_file()]
     if changed:
         hashes = _git(root, "hash-object", "--stdin-paths", stdin="\n".join(changed) + "\n").split()
         blobs.update(zip(changed, hashes, strict=True))
     return blobs
+
+
+def through_links(root: Path, blobs: dict[str, str]) -> dict[str, str]:
+    """
+    Args:
+        root: the repository root.
+        blobs: path to blob id, as worktree_blobs or commit_blobs return it.
+
+    Returns:
+        The blobs plus every file reached through a symbolic link to a
+        directory inside the repository, under the link's path, with the
+        link's and the target file's blob ids joined as its id.
+    """
+    top = root.resolve()
+    reached = {}
+    for path, link_blob in blobs.items():
+        link = root / path
+        if not (link.is_symlink() and link.is_dir()):
+            continue
+        try:
+            prefix = link.resolve().relative_to(top).as_posix() + "/"
+        except ValueError:
+            continue
+        for other, blob in blobs.items():
+            if other.startswith(prefix):
+                reached[f"{path}/{other.removeprefix(prefix)}"] = f"{link_blob}:{blob}"
+    return blobs | reached
 
 
 def rev(root: Path, ref: str) -> str | None:

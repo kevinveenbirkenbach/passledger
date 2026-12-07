@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from passledger.config import LEDGER_ENV, Config
 from passledger.fingerprint import Fingerprinter, Inputs
-from passledger.gitfs import commit_blobs, rev, worktree_blobs
+from passledger.gitfs import commit_blobs, rev, through_links, worktree_blobs
 from passledger.ledger import Ledger
 from passledger.patterns import select
 
@@ -50,10 +50,10 @@ def current(config: Config, suite: str, scope: list[str]) -> dict[str, str]:
     Returns:
         The working tree's fingerprint of every candidate test.
     """
-    blobs = worktree_blobs(config.root)
-    inputs = Inputs(config, set(blobs))
-    fingerprinter = Fingerprinter(inputs, blobs, config.salt_env)
-    return {test: fingerprinter.of(test) for test in candidates(config, suite, inputs.files, scope)}
+    tracked = worktree_blobs(config.root)
+    blobs = through_links(config.root, tracked)
+    fingerprinter = Fingerprinter(Inputs(config, set(blobs)), blobs, config.salt_env)
+    return {test: fingerprinter.of(test) for test in candidates(config, suite, set(tracked), scope)}
 
 
 def _base(config: Config) -> Fingerprinter | None:
@@ -64,7 +64,7 @@ def _base(config: Config) -> Fingerprinter | None:
     env = {**os.environ, LEDGER_ENV: str(config.ledger)}
     if subprocess.run(argv, cwd=config.root, env=env, check=False).returncode != 0:
         return None
-    blobs = commit_blobs(config.root, sha)
+    blobs = through_links(config.root, commit_blobs(config.root, sha))
     return Fingerprinter(Inputs(config, set(blobs)), blobs, config.salt_env)
 
 

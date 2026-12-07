@@ -12,7 +12,7 @@ from passledger.gitfs import toplevel, worktree_blobs
 from passledger.junit import results
 from passledger.ledger import Ledger
 from passledger.lint import covers_findings, mirror_findings
-from passledger.plan import plan
+from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -53,6 +53,14 @@ def _plan_file(path: Path) -> dict[str, str]:
     return data
 
 
+def _passing(by_file: dict, fingerprints: dict[str, str], changed: set[str], suite: str) -> list[tuple]:
+    return [
+        (fingerprints[path], path, suite, result.duration)
+        for path, result in sorted(by_file.items())
+        if result.passed and result.cases and path in fingerprints and path not in changed
+    ]
+
+
 def _record(config: Config, args: argparse.Namespace) -> int:
     fingerprints = _plan_file(args.plan)
     stale = [str(r) for r in args.reports if r.stat().st_mtime_ns < args.plan.stat().st_mtime_ns]
@@ -60,16 +68,16 @@ def _record(config: Config, args: argparse.Namespace) -> int:
         print(f"passledger: {', '.join(stale)} older than the plan {args.plan}; nothing recorded", file=sys.stderr)
         return 1
     by_file = results(args.reports, sorted(fingerprints), config.root)
-    rows = [
-        (fingerprints[path], path, args.suite, result.duration)
-        for path, result in sorted(by_file.items())
-        if result.passed and result.cases and path in fingerprints
-    ]
+    now = current(config, args.suite, sorted(fingerprints))
+    changed = {path for path, fingerprint in fingerprints.items() if now.get(path) != fingerprint}
+    rows = _passing(by_file, fingerprints, changed, args.suite)
     ledger = Ledger(config.ledger)
     try:
         written = ledger.record(rows)
     finally:
         ledger.close()
+    if changed:
+        print(f"passledger: inputs changed since the plan, not recorded: {', '.join(sorted(changed))}", file=sys.stderr)
     print(f"passledger: {args.suite}: recorded {written} passing of {len(by_file)} reported test files", file=sys.stderr)
     return 0
 

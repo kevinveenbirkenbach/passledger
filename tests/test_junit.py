@@ -26,6 +26,10 @@ ORPHANS = {
     "suite counter": '<testsuite errors="1"><testcase classname="tests.test_a" name="t" time="1"/></testsuite>',
     "unplaceable case": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase classname="elsewhere" name="t"><failure/></testcase></testsuite>',
+    "case placed outside the plan": '<testsuite failures="1"><testcase classname="tests.test_a" name="t" time="1"/>'
+    '<testcase classname="tests.test_a.Case" name="inherited" file="tests/base.py"><failure/></testcase></testsuite>',
+    "unnormalised file path": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
+    '<testcase name="u" file="tests/../tests/test_a.py"><failure/></testcase></testsuite>',
 }
 
 

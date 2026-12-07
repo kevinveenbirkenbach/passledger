@@ -16,6 +16,11 @@ FILES = {
     "app/mod.py": "X = 1\n",
     "app/tests/__init__.py": "",
     "app/tests/test_a.py": "from ..mod import X\n",
+    "star/__init__.py": '__all__ = ["one", "inner"]\n',
+    "star/one.py": "",
+    "star/inner/__init__.py": "",
+    "star/inner/deep.py": "",
+    "uses_star.py": "from star import *\n",
 }
 
 
@@ -37,9 +42,19 @@ class ImportGraphTest(unittest.TestCase):
             {"pkg/__init__.py", "pkg/b.py", "pkg/d.py", "pkg/sub/__init__.py", "pkg/sub/c.py"},
         )
 
-    def test_stdlib_and_broken_files_add_only_their_package(self):
+    def test_stdlib_imports_add_only_their_package(self):
         self.assertEqual(self.graph.closure("pkg/d.py"), {"pkg/__init__.py"})
-        self.assertEqual(self.graph.closure("lone.py"), set())
+        self.assertEqual(self.graph.unparsed, set())
+
+    def test_unparsable_file_is_marked(self):
+        self.graph.closure("lone.py")
+        self.assertEqual(self.graph.unparsed, {"lone.py"})
+
+    def test_star_import_takes_every_direct_submodule(self):
+        self.assertEqual(
+            self.graph.closure("uses_star.py"),
+            {"star/__init__.py", "star/one.py", "star/inner/__init__.py"},
+        )
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

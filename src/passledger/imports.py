@@ -9,6 +9,7 @@ class ImportGraph:
         self.root = root
         self.files = files
         self.python_roots = python_roots
+        self.unparsed: set[str] = set()
         self._direct: dict[str, set[str]] = {}
 
     def _module_files(self, base: PurePosixPath, parts: list[str]) -> set[str]:
@@ -18,6 +19,18 @@ class ImportGraph:
             for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
                 if candidate in self.files:
                     found.add(candidate)
+        return found
+
+    def _submodules(self, package: PurePosixPath) -> set[str]:
+        if f"{package}/__init__.py" not in self.files:
+            return set()
+        found = set()
+        for path in self.files:
+            relative = PurePosixPath(path)
+            if relative.parent == package and relative.suffix == ".py":
+                found.add(path)
+            elif relative.parent.parent == package and relative.name == "__init__.py":
+                found.add(path)
         return found
 
     def _resolve(self, path: str, module: str | None, level: int, names: list[str]) -> set[str]:
@@ -33,23 +46,38 @@ class ImportGraph:
         for base in bases:
             found |= self._module_files(base, parts)
             for name in names:
-                found |= self._module_files(base, [*parts, name])
+                if name == "*":
+                    found |= self._submodules(base.joinpath(*parts))
+                else:
+                    found |= self._module_files(base, [*parts, name])
         return found
 
     def direct(self, path: str) -> set[str]:
+        """
+        Args:
+            path: a repository-relative `.py` file.
+
+        Returns:
+            The repository files its import statements name; a star import of
+            a package takes every direct submodule, since `__all__` may load
+            any. A file Python cannot parse is added to `unparsed`.
+        """
         if path in self._direct:
             return self._direct[path]
         deps: set[str] = set()
         try:
             tree = ast.parse((self.root / path).read_bytes())
-        except (OSError, SyntaxError, ValueError):
+        except OSError:
             tree = None
+        except (SyntaxError, ValueError):
+            tree = None
+            self.unparsed.add(path)
         for node in ast.walk(tree) if tree else ():
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     deps |= self._resolve(path, alias.name, 0, [])
             elif isinstance(node, ast.ImportFrom):
-                names = [alias.name for alias in node.names if alias.name != "*"]
+                names = [alias.name for alias in node.names]
                 deps |= self._resolve(path, node.module, node.level, names)
         deps.discard(path)
         self._direct[path] = deps

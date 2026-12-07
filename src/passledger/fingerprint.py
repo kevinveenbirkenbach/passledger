@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import secrets
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import NamedTuple
@@ -15,6 +16,7 @@ from passledger.patterns import declared, select
 class Needs(NamedTuple):
     patterns: tuple[str, ...]
     own: tuple[str, ...]
+    parsed: bool
 
 
 class Inputs:
@@ -84,13 +86,16 @@ class Inputs:
             `covers:` values, or those of the first matching default rule when
             it declares none, and its own paths: the test, its mirrored sources
             and its Python import closure, each symbolic link with its
-            in-repository target.
+            in-repository target; `parsed` is false when Python could not
+            parse the test or a file of its closure, so the closure may miss
+            imports.
         """
         if test not in self._needs:
             own = {test, *self.sources[test]}
             if test.endswith(".py"):
                 own |= self.graph.closure(test)
-            self._needs[test] = Needs(self._patterns(test), self._with_targets(own))
+            parsed = not own & self.graph.unparsed
+            self._needs[test] = Needs(self._patterns(test), self._with_targets(own), parsed)
         return self._needs[test]
 
 
@@ -130,11 +135,14 @@ class Fingerprinter:
         Returns:
             The hex sha256 fingerprint over the salt, the global inputs, the
             test's patterns and its own paths; a pattern group is hashed once
-            per tree, however many tests share it.
+            per tree, however many tests share it. A test whose import closure
+            is not fully parsed gets a random fingerprint, so it always runs.
         """
         needs = self.inputs.of(test)
         sha = hashlib.sha256(f"{self._salt}\0{test}\n".encode())
         sha.update(f"global {self._group(self.inputs.config.global_inputs)}\n".encode())
         sha.update(f"covers {self._group(needs.patterns)}\n".encode())
         self._update(sha, needs.own)
+        if not needs.parsed:
+            sha.update(secrets.token_bytes(32))
         return sha.hexdigest()
