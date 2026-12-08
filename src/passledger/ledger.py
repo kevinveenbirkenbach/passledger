@@ -55,6 +55,21 @@ class Ledger:
             )
         return cursor.rowcount
 
+    def revoke(self, fingerprints: Iterable[str]) -> int:
+        """
+        Args:
+            fingerprints: fingerprints a run has just seen fail.
+
+        Returns:
+            The number of pass rows deleted.
+        """
+        with self.db:
+            cursor = self.db.execute(
+                "DELETE FROM passes WHERE fingerprint IN (SELECT value FROM json_each(?))",
+                (json.dumps(sorted(set(fingerprints))),),
+            )
+        return cursor.rowcount
+
     def durations(self, paths: Iterable[str]) -> dict[str, float]:
         result = {}
         for path in set(paths):

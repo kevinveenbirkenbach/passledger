@@ -73,6 +73,14 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
         self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
 
+    def test_failure_under_a_passed_fingerprint_revokes_the_pass(self):
+        self.pass_all()
+        plan = self.repo.root / "build" / "plan.json"
+        self.repo.select("--all", "--plan", str(plan))
+        report = self.repo.junit("unit.xml", dict.fromkeys(ALL, True) | {"tests/test_calc.py": False})
+        self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
+
     def test_record_requires_a_plan(self):
         report = self.repo.junit("unit.xml", dict.fromkeys(ALL, True))
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):

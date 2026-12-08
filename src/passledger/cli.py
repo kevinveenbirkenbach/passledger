@@ -61,6 +61,14 @@ def _passing(by_file: dict, fingerprints: dict[str, str], changed: set[str], sui
     ]
 
 
+def _failing(by_file: dict, fingerprints: dict[str, str], changed: set[str]) -> list[str]:
+    return [
+        fingerprints[path]
+        for path, result in sorted(by_file.items())
+        if not result.passed and path in fingerprints and path not in changed
+    ]
+
+
 def _record(config: Config, args: argparse.Namespace) -> int:
     fingerprints = _plan_file(args.plan)
     stale = [str(r) for r in args.reports if r.stat().st_mtime_ns < args.plan.stat().st_mtime_ns]
@@ -73,12 +81,17 @@ def _record(config: Config, args: argparse.Namespace) -> int:
     rows = _passing(by_file, fingerprints, changed, args.suite)
     ledger = Ledger(config.ledger)
     try:
+        revoked = ledger.revoke(_failing(by_file, fingerprints, changed))
         written = ledger.record(rows)
     finally:
         ledger.close()
     if changed:
         print(f"passledger: inputs changed since the plan, not recorded: {', '.join(sorted(changed))}", file=sys.stderr)
-    print(f"passledger: {args.suite}: recorded {written} passing of {len(by_file)} reported test files", file=sys.stderr)
+    print(
+        f"passledger: {args.suite}: recorded {written} passing of {len(by_file)} reported test files, "
+        f"revoked {revoked} earlier passes of failing ones",
+        file=sys.stderr,
+    )
     return 0
 
 
