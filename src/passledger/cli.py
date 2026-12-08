@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 
 from passledger import __version__
 from passledger.config import Config, ConfigError, load
@@ -24,10 +26,19 @@ def _age(value: str) -> float:
     return int(match.group(1)) * UNITS[match.group(2)]
 
 
+def _scope(root: Path, directory: Path, value: str) -> str:
+    given = directory / value
+    for path, base in ((Path(os.path.abspath(given)), root), (given.resolve(), root.resolve())):
+        if path.is_relative_to(base):
+            return path.relative_to(base).as_posix()
+    raise ConfigError(f"{value} lies outside the repository {root}")
+
+
 def _select(config: Config, args: argparse.Namespace) -> int:
+    scope = [_scope(config.root, args.directory, value) for value in args.paths]
     ledger = Ledger(config.ledger)
     try:
-        selection = plan(config, ledger, args.suite, args.paths, args.all)
+        selection = plan(config, ledger, args.suite, scope, args.all)
     finally:
         ledger.close()
     if args.plan:
@@ -159,6 +170,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load(toplevel(args.directory))
         return args.handler(config, args)
-    except ConfigError as exc:
+    except (ConfigError, OSError, ParseError) as exc:
         print(f"passledger: {exc}", file=sys.stderr)
         return 2

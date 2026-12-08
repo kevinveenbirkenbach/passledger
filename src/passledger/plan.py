@@ -41,7 +41,7 @@ def candidates(config: Config, suite: str, files: set[str], scope: list[str]) ->
     if suite not in config.suites:
         raise ConfigError(f"unknown suite {suite!r}; configured: {sorted(config.suites)}")
     tests = select(config.suites[suite], files)
-    if not scope:
+    if not scope or "." in scope:
         return tests
     prefixes = [s.rstrip("/") for s in scope]
     return [t for t in tests if any(t == p or t.startswith(p + "/") for p in prefixes)]
@@ -58,23 +58,30 @@ def current(config: Config, suite: str, scope: list[str]) -> dict[str, str]:
         The working tree's fingerprint of every candidate test.
     """
     tracked = worktree_blobs(config.root)
-    fingerprinter = _fingerprinter(config, tracked, worktree_links(config.root, tracked))
+    fingerprinter = _fingerprinter(config, suite, tracked, worktree_links(config.root, tracked))
     return {test: fingerprinter.of(test) for test in candidates(config, suite, set(tracked), scope)}
 
 
-def _fingerprinter(config: Config, blobs: dict[str, str], links: dict[str, str]) -> Fingerprinter:
-    return Fingerprinter(Inputs(config, Tree(blobs, links, config.root)), blobs, config.salt_env)
+def _fingerprinter(config: Config, suite: str, blobs: dict[str, str], links: dict[str, str]) -> Fingerprinter:
+    return Fingerprinter(Inputs(config, Tree(blobs, links, config.root)), blobs, config.salt_env, suite)
 
 
-def _base(config: Config) -> Fingerprinter | None:
-    sha = rev(config.root, config.base) if config.base else None
-    if not sha or not config.base_proof:
-        return None
+def _proves(config: Config, sha: str) -> bool:
     argv = [token.replace("{sha}", sha) for token in shlex.split(config.base_proof)]
+    if not argv:
+        raise ConfigError("base-proof names no command")
     env = {**os.environ, LEDGER_ENV: str(config.ledger)}
-    if subprocess.run(argv, cwd=config.root, env=env, check=False).returncode != 0:
+    try:
+        return subprocess.run(argv, cwd=config.root, env=env, check=False).returncode == 0
+    except OSError as exc:
+        raise ConfigError(f"base-proof cannot run {argv[0]!r}: {exc}") from exc
+
+
+def _base(config: Config, suite: str) -> Fingerprinter | None:
+    sha = rev(config.root, config.base) if config.base else None
+    if not sha or not config.base_proof or not _proves(config, sha):
         return None
-    return _fingerprinter(config, commit_blobs(config.root, sha), commit_links(config.root, sha))
+    return _fingerprinter(config, suite, commit_blobs(config.root, sha), commit_links(config.root, sha))
 
 
 def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: bool) -> Selection:
@@ -90,10 +97,11 @@ def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: 
         The selected test files with their fingerprints. A test is skipped
         when the ledger holds a pass for its fingerprint, or when its
         fingerprint equals the one at the configured base and the base proof
-        command accepts that base commit; the command runs only when the
-        ledger leaves a test to run. The base fingerprint resolves its inputs
-        and symbolic links over the base commit's files, so a deleted,
-        renamed or retargeted input breaks the equality.
+        command accepts that base commit, unless the ledger saw the test fail
+        under that fingerprint; the command runs only when the ledger leaves
+        such a test to run. The base fingerprint resolves its inputs and
+        symbolic links over the base commit's files, so a deleted, renamed or
+        retargeted input breaks the equality.
     """
     fingerprints = current(config, suite, scope)
     selection = Selection(total=len(fingerprints))
@@ -103,9 +111,10 @@ def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: 
     passed = ledger.passed(fingerprints.values())
     selection.cached = sum(fp in passed for fp in fingerprints.values())
     pending = {test: fp for test, fp in fingerprints.items() if fp not in passed}
-    base = _base(config) if pending else None
+    failed = ledger.failed(pending.values())
+    base = _base(config, suite) if set(pending.values()) - failed else None
     for test, fingerprint in pending.items():
-        if base is not None and base.of(test) == fingerprint:
+        if base is not None and fingerprint not in failed and base.of(test) == fingerprint:
             selection.proven += 1
         else:
             selection.selected[test] = fingerprint

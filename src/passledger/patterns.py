@@ -4,6 +4,8 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from passledger.config import ConfigError
+
 DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S+)")
 CLOSERS = {"*": "*/", "/*": "*/", "{#": "#}", "<!--": "-->"}
 
@@ -43,11 +45,15 @@ def matcher(value: str) -> re.Pattern[str]:
         value: a glob, or a regular expression over the path when prefixed `re:`.
 
     Returns:
-        A pattern whose `search` tells whether a path matches.
+        A pattern whose `search` tells whether a path matches; an invalid
+        expression raises `ConfigError`.
     """
-    if value.startswith("re:"):
+    if not value.startswith("re:"):
+        return glob_regex(value)
+    try:
         return re.compile(value[3:])
-    return glob_regex(value)
+    except re.error as exc:
+        raise ConfigError(f"covers value {value!r} is no regular expression: {exc}") from exc
 
 
 def select(values: Iterable[str], paths: Iterable[str]) -> list[str]:

@@ -92,13 +92,15 @@ class Fingerprinter:
         inputs: the input paths of the working tree.
         blobs: path to git blob id of the tree the fingerprints describe.
         salt_env: names of environment variables whose values enter every fingerprint.
+        suite: the suite the fingerprints are for, so a pass under one suite
+            never skips a test in another.
     """
 
-    def __init__(self, inputs: Inputs, blobs: dict[str, str], salt_env: tuple[str, ...]) -> None:
+    def __init__(self, inputs: Inputs, blobs: dict[str, str], salt_env: tuple[str, ...], suite: str) -> None:
         self.inputs = inputs
         self.blobs = blobs
         self._groups: dict[tuple[str, ...], str] = {}
-        salt = hashlib.sha256(f"passledger {__version__}\n".encode())
+        salt = hashlib.sha256(f"passledger {__version__}\nsuite {suite}\n".encode())
         for name in salt_env:
             salt.update(f"env {name}\0{os.environ.get(name)!r}\n".encode())
         self._salt = salt.hexdigest()

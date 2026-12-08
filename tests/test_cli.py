@@ -200,6 +200,38 @@ class SelectRecordTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("unknown suite", err)
 
+    def test_pass_under_one_suite_does_not_skip_another(self):
+        repo = Repo(FILES, CONFIG + '\n[[tool.passledger.suite]]\nname = "again"\ntests = ["tests/**/test_*.py"]\n')
+        self.addCleanup(repo.close)
+        plan = repo.root / "build" / "plan.json"
+        selected = repo.select("--plan", str(plan))
+        repo.run("record", "--suite", "unit", "--plan", str(plan), str(repo.junit("unit.xml", dict.fromkeys(selected, True))))
+        _, out, _ = repo.run("select", "--suite", "again")
+        self.assertEqual(out.split(), ["tests/test_calc.py", "tests/test_other.py"])
+
+    def test_scope_resolves_like_a_path(self):
+        self.assertEqual(self.repo.select("./tests/test_other.py"), ["tests/test_other.py"])
+        self.assertEqual(self.repo.select("."), ALL)
+
+    def test_scope_outside_the_repository_exits_2(self):
+        code, _, err = self.repo.run("select", "--suite", "unit", "/")
+        self.assertEqual(code, 2)
+        self.assertIn("outside the repository", err)
+
+    def test_covers_value_that_is_no_regular_expression_exits_2(self):
+        self.repo.write({"tests/test_bad.py": "# covers: re:(\n"})
+        code, _, err = self.repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("no regular expression", err)
+
+    def test_malformed_report_exits_2(self):
+        plan = self.repo.root / "build" / "plan.json"
+        self.repo.select("--plan", str(plan))
+        report = self.repo.root / "build" / "cut.xml"
+        report.write_text("<testsuite><testcase", encoding="utf-8")
+        code, _, _ = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(code, 2)
+
     def test_durations_reports_the_last_pass(self):
         self.pass_all()
         _, out, _ = self.repo.run("durations", "tests/test_calc.py")
@@ -230,6 +262,19 @@ class BaseProofTest(unittest.TestCase):
 
     def test_red_base_proves_nothing(self):
         self.assertEqual(self.repo_with_proof("false").select(), ALL)
+
+    def test_test_seen_failing_is_not_proven_by_the_base(self):
+        repo = self.repo_with_proof("true")
+        plan = repo.root / "build" / "plan.json"
+        selected = repo.select("--all", "--plan", str(plan))
+        report = repo.junit("unit.xml", {test: test != "tests/test_calc.py" for test in selected})
+        repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(repo.select(), ["tests/test_calc.py"])
+
+    def test_proof_command_that_cannot_run_exits_2(self):
+        code, _, err = self.repo_with_proof("passledger-no-such-program").run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot run", err)
 
     def test_proof_command_receives_the_ledger_path(self):
         repo = self.repo_with_proof("sh -c 'test -f $(dirname $PASSLEDGER_DB)/../pyproject.toml'")
