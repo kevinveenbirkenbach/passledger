@@ -46,6 +46,8 @@ FILES = {
     "dang/unit/test_x.py": "import helpers\n",
     "dang/unit/helpers.py": "",
     "plugged_alias.py": "from pkg.d import X as pytest_plugins\n",
+    "plugged_globals.py": 'globals()["pytest_plugins"] = ["pkg.d"]\n',
+    "plugged_getattr.py": "def __getattr__(name):\n    return name\n",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -136,9 +138,11 @@ class ImportGraphTest(unittest.TestCase):
             {"dang/unit/__init__.py", "dang/unit/helpers.py"},
         )
 
-    def test_pytest_plugins_bound_by_an_import_is_unparsed(self):
-        self.graph.closure("plugged_alias.py", "plugged_alias.py")
-        self.assertEqual(self.graph.unparsed, {"plugged_alias.py"})
+    def test_pytest_plugins_set_other_than_by_plain_assignment_is_unparsed(self):
+        for path in ("plugged_alias.py", "plugged_globals.py", "plugged_getattr.py"):
+            with self.subTest(path):
+                self.graph.closure(path, path)
+                self.assertIn(path, self.graph.unparsed)
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

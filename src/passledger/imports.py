@@ -112,28 +112,36 @@ class ImportGraph:
             as absolute imports of the modules it names, a string split on
             commas as pytest does. A file Python cannot parse, or that uses
             `pytest_plugins` other than in plain assignments of a literal
-            string or sequence of strings, binding it by an import or a
-            `match` pattern too, is added to `unparsed`.
+            string or sequence of strings, the name written anywhere else in
+            it too, or that defines a module `__getattr__`, is added to
+            `unparsed`, and so is a repository file it cannot read.
         """
         if (path, extra) in self._direct:
             return self._direct[path, extra]
         deps: set[str] = set()
-        try:
-            tree = ast.parse((self.root / path).read_bytes())
-        except OSError:
-            tree = None
-        except (SyntaxError, ValueError):
-            tree = None
-            self.unparsed.add(path)
+        tree, source = self._parse(path)
         for node in ast.walk(tree) if tree else ():
             deps |= self._node(path, extra, node)
-        plugins = _plugins(tree) if tree else []
+        plugins = _plugins(tree, source) if tree else []
         if plugins is None:
             self.unparsed.add(path)
         deps |= set().union(*(self._resolve(self._bases(path, extra, 0), name, []) for name in plugins or []))
         deps.discard(path)
         self._direct[path, extra] = deps
         return deps
+
+    def _parse(self, path: str) -> tuple[ast.Module | None, bytes]:
+        try:
+            source = (self.root / path).read_bytes()
+        except OSError:
+            if self.tree.is_file(path):
+                self.unparsed.add(path)
+            return None, b""
+        try:
+            return ast.parse(source), source
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            self.unparsed.add(path)
+            return None, source
 
     def _node(self, path: str, extra: tuple[PurePosixPath, ...], node: ast.AST) -> set[str]:
         if isinstance(node, ast.Import):
@@ -181,7 +189,7 @@ def _assigns_plugins(node: ast.AST) -> bool:
 def _specs(value: ast.expr | None) -> list[str] | None:
     try:
         literal = ast.literal_eval(value)
-    except (ValueError, TypeError, SyntaxError):
+    except (ValueError, TypeError, SyntaxError, RecursionError, MemoryError):
         return None
     specs = [literal] if isinstance(literal, str) else literal
     if isinstance(specs, (list, tuple)) and all(isinstance(spec, str) for spec in specs):
@@ -196,25 +204,18 @@ def _plugin_names(value: ast.expr | None) -> list[str] | None:
     return [name.strip() for spec in specs for name in spec.split(",") if name.strip()]
 
 
-def _bound_name(node: ast.AST) -> str | None:
-    if isinstance(node, ast.alias):
-        return node.asname or node.name.partition(".")[0]
-    if isinstance(node, (ast.MatchAs, ast.MatchStar)):
-        return node.name
-    if isinstance(node, ast.MatchMapping):
-        return node.rest
-    return None
+def _defines_getattr(tree: ast.Module) -> bool:
+    functions = (node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    return any(function.name == "__getattr__" for function in functions)
 
 
-def _plain_assigns(tree: ast.AST) -> list[ast.Assign | ast.AnnAssign] | None:
-    uses = sum(1 for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id == "pytest_plugins")
+def _plain_assigns(tree: ast.Module, source: bytes) -> list[ast.Assign | ast.AnnAssign] | None:
     assigns = [node for node in ast.walk(tree) if _assigns_plugins(node)]
-    bound = any(_bound_name(node) == "pytest_plugins" for node in ast.walk(tree))
-    return assigns if len(assigns) == uses and not bound else None
+    return assigns if source.count(b"pytest_plugins") == len(assigns) and not _defines_getattr(tree) else None
 
 
-def _plugins(tree: ast.AST) -> list[str] | None:
-    assigns = _plain_assigns(tree)
+def _plugins(tree: ast.Module, source: bytes) -> list[str] | None:
+    assigns = _plain_assigns(tree, source)
     names = [_plugin_names(node.value) for node in assigns or []]
     if assigns is None or None in names:
         return None
