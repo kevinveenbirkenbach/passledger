@@ -12,6 +12,10 @@ SOURCE = """<?php
  * covers: lib/*.js
 {# covers: templates/x.j2 #}
 <!-- covers: docs/**/*.md -->
+{# covers: templates/y.j2#}
+<!-- covers: docs/x.md-->
+/* covers: src/b.c*/
+// covers: re:^a/.*/
 $text = "no covers: here";
 """
 
@@ -52,6 +56,10 @@ class DeclaredTest(unittest.TestCase):
                     "lib/*.js",
                     "templates/x.j2",
                     "docs/**/*.md",
+                    "templates/y.j2",
+                    "docs/x.md",
+                    "src/b.c",
+                    "re:^a/.*/",
                 ],
             )
 

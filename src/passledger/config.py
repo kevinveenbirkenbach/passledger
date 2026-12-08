@@ -37,12 +37,20 @@ class Rule:
             The templates filled with the named groups of the pattern's match,
             or nothing when the pattern does not match. A field may carry
             `:snake` (dashes become underscores) or `:pascal` (PascalCase from
-            `_`, `-` and `.` separated words).
+            `_`, `-` and `.` separated words). A template the match cannot
+            fill raises `ConfigError`.
         """
         match = self.pattern.search(path)
         if not match:
             return ()
-        return tuple(_FORMATTER.format(template, **match.groupdict()) for template in self.templates)
+        return tuple(_fill(template, match.groupdict()) for template in self.templates)
+
+
+def _fill(template: str, fields: dict[str, str | None]) -> str:
+    try:
+        return _FORMATTER.format(template, **fields)
+    except (KeyError, IndexError, AttributeError, ValueError) as exc:
+        raise ConfigError(f"template {template!r}: {exc!r}") from exc
 
 
 @dataclass(frozen=True)

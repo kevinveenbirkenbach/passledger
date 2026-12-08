@@ -28,10 +28,10 @@ def _dotted(path: str) -> str:
 def _relative(file: str, root: Path) -> str | None:
     path = Path(file)
     if path.is_absolute():
-        try:
-            file = path.relative_to(root).as_posix()
-        except ValueError:
+        bases = [base for base in (root, root.resolve()) if path.is_relative_to(base)]
+        if not bases:
             return None
+        file = path.relative_to(bases[0]).as_posix()
     return posixpath.normpath(PurePosixPath(file).as_posix())
 
 

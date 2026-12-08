@@ -4,7 +4,8 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-DIRECTIVE = re.compile(r"^\s*(?:#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S+)")
+DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S+)")
+CLOSERS = {"*": "*/", "/*": "*/", "{#": "#}", "<!--": "-->"}
 
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
@@ -68,11 +69,14 @@ def declared(path: Path) -> list[str]:
         path: a test file in any language.
 
     Returns:
-        Every `covers:` value of the file, in order; a comment closer such
-        as `#}` or `-->` is never part of the value.
+        Every `covers:` value of the file, in order; the closer of the
+        comment the value opens with, such as `#}` after `{#` or `-->`
+        after `<!--`, is never part of the value, written with or without
+        a space before it.
     """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
-    return [match.group(1) for match in map(DIRECTIVE.match, text.splitlines()) if match]
+    matches = (match for match in map(DIRECTIVE.match, text.splitlines()) if match)
+    return [match.group(2).removesuffix(CLOSERS.get(match.group(1), "")) for match in matches]

@@ -46,10 +46,12 @@ class ImportGraph:
     def _basedirs(self, path: str) -> list[PurePosixPath]:
         base = PurePosixPath(path).parent
         uncertain = []
-        while base != PurePosixPath(".") and self._loads(init := (base / "__init__.py").as_posix()):
+        while base != PurePosixPath(".") and base.name.isidentifier() and self._loads(init := f"{base}/__init__.py"):
             if not self.tree.is_file(init):
                 uncertain.append(base)
             base = base.parent
+        if base == PurePosixPath(".") and self._loads("__init__.py"):
+            self.unparsed.add(path)
         return [*uncertain, base]
 
     def conftests(self, path: str) -> set[str]:
@@ -104,17 +106,22 @@ class ImportGraph:
             repository file; an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
-            without an `__init__.py` of the file and of every `conftest.py`
-            above it, and from every directory on the way whose `__init__.py`
-            is a link reaching no repository file, since Python may or may not
-            take it for a package; a star import of a package takes every direct
+            without an `__init__.py` or whose name is no Python identifier,
+            of the file and of every `conftest.py` above it, and from every
+            directory on the way whose `__init__.py` is a link reaching no
+            repository file, since Python may or may not take it for a
+            package; a star import of a package takes every direct
             submodule, since `__all__` may load any; `pytest_plugins` counts
             as absolute imports of the modules it names, a string split on
             commas as pytest does. A file Python cannot parse, or that uses
             `pytest_plugins` other than in plain assignments of a literal
-            string or sequence of strings, the name written anywhere else in
-            it too, or that defines a module `__getattr__`, is added to
-            `unparsed`, and so is a repository file it cannot read.
+            string or sequence of strings, the name in its source bytes, in
+            an identifier as Python normalises it or in a string constant
+            anywhere else in it too, or that names `__getattr__` other than
+            as a method a class body defines, is added to `unparsed`, and so
+            is a repository file it cannot read and, when the repository
+            root holds an `__init__.py`, every file, since pytest then
+            imports from above the root.
         """
         if (path, extra) in self._direct:
             return self._direct[path, extra]
@@ -204,14 +211,29 @@ def _plugin_names(value: ast.expr | None) -> list[str] | None:
     return [name.strip() for spec in specs for name in spec.split(",") if name.strip()]
 
 
+def _strings(node: ast.AST) -> list[str]:
+    values = (value for _, field in ast.iter_fields(node) for value in (field if isinstance(field, list) else [field]))
+    return [value for value in values if isinstance(value, str)]
+
+
+def _mentions(tree: ast.Module, name: str) -> int:
+    return sum(name in text for node in ast.walk(tree) for text in _strings(node))
+
+
+def _methods(tree: ast.Module, name: str) -> int:
+    classes = (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef))
+    functions = (item for cls in classes for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    return sum(function.name == name for function in functions)
+
+
 def _defines_getattr(tree: ast.Module) -> bool:
-    functions = (node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
-    return any(function.name == "__getattr__" for function in functions)
+    return _mentions(tree, "__getattr__") > _methods(tree, "__getattr__")
 
 
 def _plain_assigns(tree: ast.Module, source: bytes) -> list[ast.Assign | ast.AnnAssign] | None:
     assigns = [node for node in ast.walk(tree) if _assigns_plugins(node)]
-    return assigns if source.count(b"pytest_plugins") == len(assigns) and not _defines_getattr(tree) else None
+    counts = {source.count(b"pytest_plugins"), _mentions(tree, "pytest_plugins")}
+    return assigns if counts == {len(assigns)} and not _defines_getattr(tree) else None
 
 
 def _plugins(tree: ast.Module, source: bytes) -> list[str] | None:

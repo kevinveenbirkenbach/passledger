@@ -48,6 +48,14 @@ FILES = {
     "plugged_alias.py": "from pkg.d import X as pytest_plugins\n",
     "plugged_globals.py": 'globals()["pytest_plugins"] = ["pkg.d"]\n',
     "plugged_getattr.py": "def __getattr__(name):\n    return name\n",
+    "plugged_nfkc.py": 'for \uff50ytest_plugins in [["pkg.d"]]:\n    pass\n',
+    "plugged_escape.py": 'globals()["pytest\\x5fplugins"] = ["pkg.d"]\n',
+    "plugged_concat.py": 'globals()["pytest_" "plugins"] = ["pkg.d"]\n',
+    "plugged_lambda.py": '__getattr__ = lambda name: ["pkg.d"]\n',
+    "method_getattr.py": "class Proxy:\n    def __getattr__(self, name):\n        return name\n",
+    "hy-dir/__init__.py": "",
+    "hy-dir/test_h.py": "import helpers\n",
+    "hy-dir/helpers.py": "",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -139,10 +147,27 @@ class ImportGraphTest(unittest.TestCase):
         )
 
     def test_pytest_plugins_set_other_than_by_plain_assignment_is_unparsed(self):
-        for path in ("plugged_alias.py", "plugged_globals.py", "plugged_getattr.py"):
+        plugged = ("alias", "globals", "getattr", "nfkc", "escape", "concat", "lambda")
+        for path in (f"plugged_{name}.py" for name in plugged):
             with self.subTest(path):
                 self.graph.closure(path, path)
                 self.assertIn(path, self.graph.unparsed)
+
+    def test_getattr_method_of_a_class_stays_parsed(self):
+        self.graph.closure("method_getattr.py", "method_getattr.py")
+        self.assertEqual(self.graph.unparsed, set())
+
+    def test_directory_named_no_identifier_is_the_import_base(self):
+        self.assertEqual(
+            self.graph.closure("hy-dir/test_h.py", "hy-dir/test_h.py"),
+            {"hy-dir/__init__.py", "hy-dir/helpers.py"},
+        )
+
+    def test_root_package_leaves_every_file_unparsed(self):
+        files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")
+        graph = ImportGraph(self.root, Tree(files, {}, self.root), (".",))
+        graph.closure("plugged.py", "plugged.py")
+        self.assertIn("plugged.py", graph.unparsed)
 
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(

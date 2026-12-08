@@ -5,7 +5,7 @@ import shlex
 import subprocess
 from dataclasses import dataclass, field
 
-from passledger.config import LEDGER_ENV, Config
+from passledger.config import LEDGER_ENV, Config, ConfigError
 from passledger.fingerprint import Fingerprinter, Inputs
 from passledger.gitfs import (
     Tree,
@@ -39,7 +39,7 @@ def candidates(config: Config, suite: str, files: set[str], scope: list[str]) ->
         The suite's test files inside the scope, sorted.
     """
     if suite not in config.suites:
-        raise KeyError(f"unknown suite {suite!r}; configured: {sorted(config.suites)}")
+        raise ConfigError(f"unknown suite {suite!r}; configured: {sorted(config.suites)}")
     tests = select(config.suites[suite], files)
     if not scope:
         return tests

@@ -159,6 +159,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load(toplevel(args.directory))
         return args.handler(config, args)
-    except (ConfigError, KeyError) as exc:
+    except ConfigError as exc:
         print(f"passledger: {exc}", file=sys.stderr)
         return 2
