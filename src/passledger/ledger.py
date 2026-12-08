@@ -103,8 +103,6 @@ class Ledger:
         return result
 
     def prune(self, older_than_s: float) -> int:
-        cutoff = time.time() - older_than_s
         with self.db:
-            passes = self.db.execute("DELETE FROM passes WHERE passed_at < ?", (cutoff,)).rowcount
-            failures = self.db.execute("DELETE FROM failures WHERE failed_at < ?", (cutoff,)).rowcount
-        return passes + failures
+            cursor = self.db.execute("DELETE FROM passes WHERE passed_at < ?", (time.time() - older_than_s,))
+        return cursor.rowcount

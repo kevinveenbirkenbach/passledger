@@ -213,6 +213,28 @@ class SelectRecordTest(unittest.TestCase):
         self.assertEqual(self.repo.select("./tests/test_other.py"), ["tests/test_other.py"])
         self.assertEqual(self.repo.select("."), ALL)
 
+    def test_scope_that_does_not_exist_exits_2(self):
+        code, _, err = self.repo.run("select", "--suite", "unit", "tests/test_missing.py")
+        self.assertEqual(code, 2)
+        self.assertIn("does not exist", err)
+
+    def test_failure_with_changed_inputs_still_revokes_the_plan_fingerprint(self):
+        self.pass_all()
+        plan = self.repo.root / "build" / "plan.json"
+        selected = self.repo.select("--all", "--plan", str(plan))
+        self.repo.write({"data/a.yml": "a: 2\n"})
+        report = self.repo.junit("unit.xml", {test: test != "tests/test_other.py" for test in selected})
+        self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.repo.write({"data/a.yml": "a: 1\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_other.py"])
+
+    def test_malformed_pyproject_exits_2(self):
+        repo = Repo(FILES, "[tool.passledger\n")
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("no TOML", err)
+
     def test_scope_outside_the_repository_exits_2(self):
         code, _, err = self.repo.run("select", "--suite", "unit", "/")
         self.assertEqual(code, 2)
@@ -270,6 +292,17 @@ class BaseProofTest(unittest.TestCase):
         report = repo.junit("unit.xml", {test: test != "tests/test_calc.py" for test in selected})
         repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
         self.assertEqual(repo.select(), ["tests/test_calc.py"])
+        repo.run("prune", "--older-than", "0s")
+        self.assertIn("tests/test_calc.py", repo.select())
+
+    def test_proof_command_receives_the_suite(self):
+        repo = self.repo_with_proof("sh -c 'test {suite} = $PASSLEDGER_SUITE'")
+        self.assertEqual(repo.select(), ["tests/test_other.py"])
+
+    def test_proof_command_with_an_open_quote_exits_2(self):
+        code, _, err = self.repo_with_proof("true 'open").run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("no command line", err)
 
     def test_proof_command_that_cannot_run_exits_2(self):
         code, _, err = self.repo_with_proof("passledger-no-such-program").run("select", "--suite", "unit")

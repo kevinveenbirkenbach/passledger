@@ -47,7 +47,7 @@ global = ["pyproject.toml", "**/conftest.py", "tests/utils/**"]
 salt-env = ["RUNNER_IMAGE_DIGEST"]
 python-roots = ["."]
 base = "origin/main"
-base-proof = "scripts/ci-green.sh {sha}"
+base-proof = "scripts/ci-green.sh {sha} {suite}"
 exempt = 'nocheck:\s*mirrored-unit-test\b[ \t\-:]*\S.{19,}'
 baseline = "tests/untested-baseline.txt"
 
@@ -78,7 +78,7 @@ inputs = ["**"]
 | `global` | globs whose files enter every fingerprint |
 | `salt-env` | environment variables whose values enter every fingerprint |
 | `python-roots` | directories absolute Python imports resolve from |
-| `base`, `base-proof` | a test whose fingerprint, computed over the files of `base`, equals its current one is skipped when `base-proof`, with `{sha}` replaced by the base commit, exits 0, unless the ledger saw the test fail under that fingerprint; the base fingerprint takes the `salt-env` values of the running `select`, so `base-proof` must exit 0 only for a base whose tests passed with those same values; it runs without a shell and sees the ledger path in `PASSLEDGER_DB`; `base` must not start with `-` |
+| `base`, `base-proof` | a test whose fingerprint, computed over the files of `base`, equals its current one is skipped when `base-proof`, with `{sha}` replaced by the base commit and `{suite}` by the suite, exits 0, unless the ledger saw the test fail under that fingerprint; the base fingerprint takes the `salt-env` values of the running `select`, so `base-proof` must exit 0 only for a base whose tests of that suite passed with those same values; it runs without a shell and sees the ledger path in `PASSLEDGER_DB` and the suite in `PASSLEDGER_SUITE`; `base` must not start with `-` |
 | `exempt` | regular expression; a source whose text matches it is exempt from the mirror duty of `lint` |
 | `baseline` | file inside the repository listing sources allowed to lack their mirrored test; it may only shrink |
 | `suite` | named sets of test globs |
@@ -95,10 +95,10 @@ passledger record --suite unit-python --plan build/plan.json build/unit.xml
 
 | Command | Does |
 |---|---|
-| `select --suite S [--all] [--plan F] [PATH...]` | prints the test files to run; `--all` selects every test, `PATH` limits the suite, relative to the directory `-C` names or the working directory; a `PATH` outside the repository exits 2 |
-| `record --suite S --plan F REPORT...` | records a pass under the fingerprints of the plan `select` wrote for every test file whose cases all passed; a failed, errored or skipped case records nothing for its file and for every file holding a case of the same `classname` in any report of the call, and deletes an earlier pass recorded under the fingerprint it failed with and marks that fingerprint failed, a passing case without `file` whose `classname` fits several planned files counts for none of them, a failure no planned file owns (on a test suite, in its failure counters, on a case placed outside the plan, on a case whose `file`, enclosing suite `file` and `classname` name different files, on a case whose `classname` fits several planned files) records nothing for any report of the call, a test whose inputs changed since the plan records nothing, and a report older than the plan records nothing at all |
+| `select --suite S [--all] [--plan F] [PATH...]` | prints the test files to run; `--all` selects every test, `PATH` limits the suite, relative to the directory `-C` names or the working directory; a `PATH` that does not exist or lies outside the repository exits 2 |
+| `record --suite S --plan F REPORT...` | records a pass under the fingerprints of the plan `select` wrote for every test file whose cases all passed; a failed, errored or skipped case records nothing for its file and for every file holding a case of the same `classname` in any report of the call, and deletes an earlier pass recorded under the plan fingerprint it failed with and marks that fingerprint failed, even when its inputs changed since the plan, a passing case without `file` whose `classname` fits several planned files counts for none of them, a failure no planned file owns (on a test suite, in its failure counters, on a case placed outside the plan, on a case whose `file`, enclosing suite `file` and `classname` name different files, on a case whose `classname` fits several planned files) records nothing for any report of the call, a test whose inputs changed since the plan records nothing, and a report older than the plan records nothing at all |
 | `lint` | fails a source without its mirrored test, an exemption beside a test, a stale baseline line, and a `covers:` value matching no file; it never reads a file a link takes outside the repository |
-| `prune --older-than 30d` | deletes old pass and failure rows |
+| `prune --older-than 30d` | deletes old pass rows; failure marks stay |
 | `durations PATH...` | prints the last passing duration of test files as JSON |
 
 JUnit test cases are assigned to a file by their `file` attribute or their suite's, and otherwise by a `classname` that starts with the dotted path of a planned test file. `record` counts the cases a report holds, not the cases a file has, so record only after a run of the whole selected files, never after `-k`, `--deselect`, `-x` or an interrupt. `record` checks the inputs against the plan when it runs, not while the tests ran, and trusts the plan at `--plan` to be the one of the run that wrote the reports: give runs that overlap in one worktree their own plan and report paths, and do not change inputs while the tests run and change them back before `record`.

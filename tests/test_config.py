@@ -10,6 +10,11 @@ class RuleTest(unittest.TestCase):
         with self.assertRaises(ConfigError):
             rule.expand("src/calc.py")
 
+    def test_group_that_took_no_part_in_the_match_is_a_config_error(self):
+        rule = Rule(re.compile(r"^src/(?:x/(?P<sub>\w+)/)?(?P<stem>\w+)\.py$"), ("tests/{sub}/test_{stem}.py",))
+        with self.assertRaises(ConfigError):
+            rule.expand("src/calc.py")
+
     def test_template_fills_from_named_groups(self):
         rule = Rule(re.compile(r"^src/(?P<stem>[\w-]+)\.py$"), ("tests/test_{stem:snake}.py",))
         self.assertEqual(rule.expand("src/my-calc.py"), ("tests/test_my_calc.py",))

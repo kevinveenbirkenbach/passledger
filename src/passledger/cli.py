@@ -4,8 +4,10 @@ import argparse
 import json
 import os
 import re
+import sqlite3
 import sys
 from pathlib import Path
+from subprocess import CalledProcessError
 from xml.etree.ElementTree import ParseError
 
 from passledger import __version__
@@ -28,7 +30,9 @@ def _age(value: str) -> float:
 
 def _scope(root: Path, directory: Path, value: str) -> str:
     given = directory / value
-    for path, base in ((Path(os.path.abspath(given)), root), (given.resolve(), root.resolve())):
+    if not given.exists():
+        raise ConfigError(f"{value} does not exist")
+    for path, base in ((given.resolve(), root.resolve()), (Path(os.path.abspath(given)), root)):
         if path.is_relative_to(base):
             return path.relative_to(base).as_posix()
     raise ConfigError(f"{value} lies outside the repository {root}")
@@ -57,7 +61,7 @@ def _select(config: Config, args: argparse.Namespace) -> int:
 def _plan_file(path: Path) -> dict[str, str]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         raise ConfigError(f"{path} is no plan: {exc}") from exc
     if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
         raise ConfigError(f"{path} is no plan: a JSON object of test paths to fingerprints, as select --plan writes it")
@@ -72,12 +76,8 @@ def _passing(by_file: dict, fingerprints: dict[str, str], changed: set[str], sui
     ]
 
 
-def _failing(by_file: dict, fingerprints: dict[str, str], changed: set[str]) -> list[str]:
-    return [
-        fingerprints[path]
-        for path, result in sorted(by_file.items())
-        if not result.passed and path in fingerprints and path not in changed
-    ]
+def _failing(by_file: dict, fingerprints: dict[str, str]) -> list[str]:
+    return [fingerprints[path] for path, result in sorted(by_file.items()) if not result.passed and path in fingerprints]
 
 
 def _record(config: Config, args: argparse.Namespace) -> int:
@@ -92,7 +92,7 @@ def _record(config: Config, args: argparse.Namespace) -> int:
     rows = _passing(by_file, fingerprints, changed, args.suite)
     ledger = Ledger(config.ledger)
     try:
-        revoked = ledger.revoke(_failing(by_file, fingerprints, changed))
+        revoked = ledger.revoke(_failing(by_file, fingerprints))
         written = ledger.record(rows)
     finally:
         ledger.close()
@@ -170,6 +170,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load(toplevel(args.directory))
         return args.handler(config, args)
-    except (ConfigError, OSError, ParseError) as exc:
+    except (ConfigError, OSError, ParseError, CalledProcessError, sqlite3.Error) as exc:
         print(f"passledger: {exc}", file=sys.stderr)
         return 2

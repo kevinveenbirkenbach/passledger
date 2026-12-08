@@ -18,6 +18,8 @@ from passledger.gitfs import (
 from passledger.ledger import Ledger
 from passledger.patterns import select
 
+SUITE_ENV = "PASSLEDGER_SUITE"
+
 
 @dataclass
 class Selection:
@@ -66,11 +68,15 @@ def _fingerprinter(config: Config, suite: str, blobs: dict[str, str], links: dic
     return Fingerprinter(Inputs(config, Tree(blobs, links, config.root)), blobs, config.salt_env, suite)
 
 
-def _proves(config: Config, sha: str) -> bool:
-    argv = [token.replace("{sha}", sha) for token in shlex.split(config.base_proof)]
+def _proves(config: Config, suite: str, sha: str) -> bool:
+    try:
+        tokens = shlex.split(config.base_proof)
+    except ValueError as exc:
+        raise ConfigError(f"base-proof is no command line: {exc}") from exc
+    argv = [token.replace("{sha}", sha).replace("{suite}", suite) for token in tokens]
     if not argv:
         raise ConfigError("base-proof names no command")
-    env = {**os.environ, LEDGER_ENV: str(config.ledger)}
+    env = {**os.environ, LEDGER_ENV: str(config.ledger), SUITE_ENV: suite}
     try:
         return subprocess.run(argv, cwd=config.root, env=env, check=False).returncode == 0
     except OSError as exc:
@@ -79,7 +85,7 @@ def _proves(config: Config, sha: str) -> bool:
 
 def _base(config: Config, suite: str) -> Fingerprinter | None:
     sha = rev(config.root, config.base) if config.base else None
-    if not sha or not config.base_proof or not _proves(config, sha):
+    if not sha or not config.base_proof or not _proves(config, suite, sha):
         return None
     return _fingerprinter(config, suite, commit_blobs(config.root, sha), commit_links(config.root, sha))
 

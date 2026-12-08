@@ -12,6 +12,8 @@ LEDGER_ENV = "PASSLEDGER_DB"
 
 class _NameFormatter(string.Formatter):
     def format_field(self, value: object, format_spec: str) -> str:
+        if value is None:
+            raise ValueError("a named group took no part in the match")
         text = str(value)
         if format_spec == "snake":
             return text.replace("-", "_")
@@ -84,7 +86,11 @@ def _table(root: Path) -> dict:
     pyproject = root / "pyproject.toml"
     if not pyproject.is_file():
         return {}
-    return tomllib.loads(pyproject.read_text(encoding="utf-8")).get("tool", {}).get("passledger", {})
+    try:
+        document = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ConfigError(f"{pyproject} is no TOML: {exc}") from exc
+    return document.get("tool", {}).get("passledger", {})
 
 
 def _suites(table: dict) -> dict[str, tuple[str, ...]]:
