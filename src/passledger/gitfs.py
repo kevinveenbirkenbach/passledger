@@ -179,7 +179,7 @@ class Tree:
             tree's own link texts count again. The path is None when it ends
             outside the repository, passes more than 40 links, outside ones
             included, or meets a `..` after a component that is no directory,
-            as the kernel stops there.
+            neither in the tree nor on disk, as the kernel stops there.
         """
         pending = _parts(path)
         done: list[str] = []
@@ -208,7 +208,7 @@ class Tree:
 
     def _is_dir(self, done: list[str], outside: list[str] | None) -> bool:
         if outside is None:
-            return "/".join(done) in self._dirs
+            return "/".join(done) in self._dirs or os.path.isdir(self.root.joinpath(*done))
         return os.path.isdir(PurePosixPath("/", *outside))
 
     def _rooted(self, link: str, done: list[str], outside: list[str] | None) -> tuple[list[str], list[str] | None]:

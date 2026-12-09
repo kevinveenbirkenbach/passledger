@@ -19,7 +19,7 @@ from passledger.lint import covers_findings, mirror_findings
 from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-UNSAFE = re.compile(r"(?:^|/)-|[\s\x00-\x1f\x7f-\x9f]")
+UNSAFE = re.compile(r"(?:^|/)-|[\s\x00-\x1f\x7f-\x9f*?\[]")
 
 
 def _age(value: str) -> float:
@@ -83,7 +83,7 @@ def _passing(by_file: dict, fingerprints: dict[str, str], changed: set[str], sui
 
 
 def _failing(by_file: dict, fingerprints: dict[str, str]) -> list[str]:
-    return [fingerprints[path] for path, result in sorted(by_file.items()) if not result.passed and path in fingerprints]
+    return [fingerprints[path] for path, result in sorted(by_file.items()) if result.failed and path in fingerprints]
 
 
 def _record(config: Config, args: argparse.Namespace) -> int:

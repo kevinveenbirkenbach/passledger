@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 import posixpath
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
@@ -11,12 +12,13 @@ NOT_PASSED = {"failure", "error", "skipped"}
 FAILED = {"failure", "error"}
 FAILED_COUNTERS = ("failures", "errors")
 SUITES = {"testsuite", "testsuites"}
-Placed = tuple[str, ET.Element, bool]
+Placed = tuple[str, ET.Element, str]
 
 
 @dataclass
 class FileResult:
     passed: bool = True
+    failed: bool = False
     cases: int = 0
     duration: float = 0.0
 
@@ -28,10 +30,13 @@ def _dotted(path: str) -> str:
 def _relative(file: str, root: Path) -> str | None:
     path = Path(file)
     if path.is_absolute():
-        bases = [base for base in (root, root.resolve()) if path.is_relative_to(base)]
-        if not bases:
+        real = root.resolve()
+        pairs = [(path, root), (path, real), (Path(os.path.realpath(path)), real)]
+        inside = [(candidate, base) for candidate, base in pairs if candidate.is_relative_to(base)]
+        if not inside:
             return None
-        file = path.relative_to(bases[0]).as_posix()
+        candidate, base = inside[0]
+        file = candidate.relative_to(base).as_posix()
     return posixpath.normpath(PurePosixPath(file).as_posix())
 
 
@@ -73,17 +78,19 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
 
     Returns:
         One result per known test file: passed only when every case of it
-        passed; a failed, errored or skipped case fails the whole file and
-        every file holding a case of the same `classname` in any report
-        given, as an inherited test filed under its base file shares the
-        child's classname. A passing case without `file` whose `classname`
-        fits several known files counts for none of them. A failure no known
-        file owns, on a test suite itself, in its failure counters (negative
+        passed; a failed, errored or skipped case takes the pass from the
+        whole file and from every file holding a case of the same
+        `classname` in any report given, as an inherited test filed under
+        its base file shares the child's classname, and a failed or errored
+        one also marks those files failed. A passing case without `file`
+        whose `classname` fits several known files counts for none of them,
+        and a skipped case no known file owns, such as a module-level skip,
+        counts for nothing. A failure no known file owns, on a test suite itself, in its failure counters (negative
         counters count as zero), on a case placed outside `known` or on a
         case whose `file`, enclosing suite `file` and `classname` name
         different files, as for an inherited test, or whose `classname` fits
-        several known files, fails every known file, a known file no case
-        names included, as for a collection error.
+        several known files, fails and marks failed every known file, a
+        known file no case names included, as for a collection error.
     """
     by_file: dict[str, FileResult] = {}
     placed: list[Placed] = []
@@ -95,11 +102,13 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         for path, result in found.items():
             total = by_file.setdefault(path, FileResult())
             total.passed = total.passed and result.passed
+            total.failed = total.failed or result.failed
             total.cases += result.cases
             total.duration += result.duration
     _fail_shared_classnames(by_file, placed)
     for path in known if unowned else ():
-        by_file.setdefault(path, FileResult()).passed = False
+        result = by_file.setdefault(path, FileResult())
+        result.passed, result.failed = False, True
     return by_file
 
 
@@ -116,25 +125,35 @@ def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str
     placed: list[Placed] = []
     orphan_failure = False
     for case in tree.iter("testcase"):
-        failed = any(child.tag in NOT_PASSED for child in case)
+        outcome = _outcome(case)
         owner, split = _place(case, parents, known, root)
-        orphan_failure = orphan_failure or (failed and (split or owner not in planned))
+        orphan_failure = orphan_failure or (outcome == "failed" and (split or owner not in planned))
         if owner in planned:
-            placed.append((owner, case, failed))
+            placed.append((owner, case, outcome))
             result = by_file.setdefault(owner, FileResult())
             result.cases += 1
             result.duration += _duration(case)
-            result.passed = result.passed and not failed
+            result.passed = result.passed and outcome == "passed"
+            result.failed = result.failed or outcome == "failed"
     return by_file, placed, orphan_failure
+
+
+def _outcome(case: ET.Element) -> str:
+    tags = {child.tag for child in case}
+    if tags & FAILED:
+        return "failed"
+    return "skipped" if tags & NOT_PASSED else "passed"
 
 
 def _fail_shared_classnames(by_file: dict[str, FileResult], placed: list[Placed]) -> None:
     classes: dict[str, set[str]] = {}
     for owner, case, _ in placed:
         classes.setdefault(case.get("classname", ""), set()).add(owner)
-    failing = {case.get("classname", "") for _, case, failed in placed if failed} - {""}
-    for owner in {owner for classname in failing for owner in classes[classname]}:
-        by_file[owner].passed = False
+    for outcome in ("skipped", "failed"):
+        named = {case.get("classname", "") for _, case, got in placed if got == outcome} - {""}
+        for owner in {owner for classname in named for owner in classes[classname]}:
+            by_file[owner].passed = False
+            by_file[owner].failed = by_file[owner].failed or outcome == "failed"
 
 
 def _failed_suite(suite: ET.Element) -> bool:

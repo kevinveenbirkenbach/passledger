@@ -221,7 +221,7 @@ class SelectRecordTest(unittest.TestCase):
         self.assertIn("matches no test file", err)
 
     def test_test_path_a_runner_would_split_exits_2(self):
-        for name in ("tests/test_z.py -ktest_good z.py", "tests/-k/test_x.py", "tests/test_\x7f.py"):
+        for name in ("tests/test_z.py -ktest_good z.py", "tests/-k/test_x.py", "tests/test_\x7f.py", "tests/test_[a].py"):
             with self.subTest(name):
                 self.repo.write({name: "import unittest\n"})
                 code, out, err = self.repo.run("select", "--suite", "unit", "--all")

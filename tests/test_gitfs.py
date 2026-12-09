@@ -72,6 +72,13 @@ class TreeTest(unittest.TestCase):
                     tree = Tree(dict.fromkeys(["src/real.py", "helpers.py"], "blob"), links, repo)
                     self.assertIsNone(tree.resolve("helpers.py")[0])
 
+    def test_dot_dot_after_a_directory_without_tree_files_goes_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "build").mkdir()
+            links = {"data": "build/../fixtures"}
+            tree = Tree(dict.fromkeys(["fixtures/x.json", *links], "blob"), links, Path(tmp))
+            self.assertEqual(tree.inputs({"data"}), {"data", "fixtures/x.json"})
+
     def test_a_link_loop_outside_the_tree_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "one").symlink_to(Path(tmp, "two"))

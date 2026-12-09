@@ -111,6 +111,36 @@ class JunitTest(unittest.TestCase):
         by_file = self.fold(xml)
         self.assertEqual((by_file["tests/test_a.py"].passed, by_file["tests/test_b.py"].passed), (False, True))
 
+    def test_a_skip_takes_the_pass_but_marks_nothing_failed(self):
+        xml = (
+            '<testsuite><testcase classname="tests.test_a" name="t"><skipped/></testcase>'
+            '<testcase classname="tests.test_b" name="t"><failure/></testcase></testsuite>'
+        )
+        by_file = self.fold(xml)
+        outcomes = {path: (r.passed, r.failed) for path, r in by_file.items()}
+        self.assertEqual(outcomes, {"tests/test_a.py": (False, False), "tests/test_b.py": (False, True)})
+
+    def test_a_module_level_skip_no_file_owns_counts_for_nothing(self):
+        xml = (
+            '<testsuite skipped="1"><testcase classname="" name="tests.test_gpu"><skipped/></testcase>'
+            '<testcase classname="tests.test_a" name="t" time="1"/></testsuite>'
+        )
+        result = self.fold(xml)["tests/test_a.py"]
+        self.assertEqual((result.passed, result.failed), (True, False))
+
+    def test_an_absolute_file_through_an_alias_of_the_root_is_placed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp, "real")
+            (real / "tests").mkdir(parents=True)
+            Path(tmp, "alias").symlink_to(real)
+            report = real / "r.xml"
+            report.write_text(
+                f'<testsuite><testcase name="t" file="{tmp}/alias/tests/XTest.php" time="1"/></testsuite>',
+                encoding="utf-8",
+            )
+            by_file = results([report], ["tests/XTest.php"], real)
+        self.assertTrue(by_file["tests/XTest.php"].passed)
+
     def test_unreadable_times_add_no_duration(self):
         for value in ("nan", "inf", "-3", "soon"):
             with self.subTest(value):
