@@ -75,9 +75,12 @@ class Inputs:
             other one the tree stores, since pytest loads those of every
             collected directory into one session whose hooks reach every test,
             and the import closure of the test and those, resolved from the
-            test's `sys.path`, with every symbolic link passed and every file
-            reached; `parsed` is false when Python could not parse
-            the test or a file of its closure, so the closure may miss imports.
+            test's `sys.path`, and every compiled module (`.so`, `.pyd`,
+            `.pyc`) the tree stores, since Python may load one in place of
+            any source, with every symbolic link passed and every file
+            reached; `parsed` is false when Python could not parse the test or
+            a file of its closure, or the closure imports a compiled module,
+            whose own imports passledger cannot see.
         """
         if test not in self._needs:
             own = {test, *self.sources[test]}
@@ -85,6 +88,8 @@ class Inputs:
                 roots = {test, *self.graph.conftests(test), *self.graph.stored_conftests}
                 own |= roots.union(*(self.graph.closure(root, test) for root in roots))
             parsed = not own & self.graph.unparsed
+            if test.endswith(".py"):
+                own |= self.graph.stored_compiled
             self._needs[test] = Needs(self._patterns(test), tuple(sorted(self.tree.inputs(own))), parsed)
         return self._needs[test]
 

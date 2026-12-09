@@ -117,7 +117,7 @@ class ImportGraphTest(unittest.TestCase):
     def test_absolute_import_resolves_beside_a_file_outside_packages(self):
         self.assertEqual(self.graph.closure("loose/test_x.py", "loose/test_x.py"), {"loose/helpers.py"})
 
-    def test_compiled_modules_count_without_being_parsed(self):
+    def test_compiled_modules_count_and_mark_their_importer_unparsed(self):
         self.assertEqual(
             self.graph.closure("native/test_n.py", "native/test_n.py"),
             {
@@ -134,7 +134,17 @@ class ImportGraphTest(unittest.TestCase):
                 "native/starbin/ext.cpython-312-x86_64-linux-gnu.so",
             },
         )
-        self.assertEqual(self.graph.unparsed, set())
+        self.assertEqual(
+            self.graph.unparsed,
+            {
+                "native/fast.cpython-312-x86_64-linux-gnu.so",
+                "native/old.pyc",
+                "native/__pycache__/cached.cpython-312.pyc",
+                "native/cpkg/__init__.cpython-312-x86_64-linux-gnu.so",
+                "vendored/speed.cpython-312-x86_64-linux-gnu.so",
+                "native/starbin/ext.cpython-312-x86_64-linux-gnu.so",
+            },
+        )
 
     def test_compiled_init_of_the_file_package_counts(self):
         self.assertEqual(

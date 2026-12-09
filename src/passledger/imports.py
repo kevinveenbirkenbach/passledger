@@ -23,6 +23,7 @@ class ImportGraph:
         self.unparsed: set[str] = set()
         self._direct: dict[tuple[str, tuple[PurePosixPath, ...]], set[str]] = {}
         self.stored_conftests = {path for path in tree.blobs if PurePosixPath(path).name == "conftest.py"}
+        self.stored_compiled = {path for path in tree.blobs if PurePosixPath(path).suffix in BINARY_SUFFIXES}
         self._session_bases: list[PurePosixPath] | None = None
         self._parsed: dict[str, tuple[ast.Module | None, bytes]] = {}
         self._binaries: dict[tuple[str, str], list[str]] = {}
@@ -133,12 +134,14 @@ class ImportGraph:
                 those of the test that imports the file.
 
         Returns:
-            The repository files its import statements name, every extension
-            module and `.pyc` git stores for a module or package included,
-            beside it, in its `__pycache__` or as the package's `__init__`,
-            through linked directories too; such a binary is an input but
-            never parsed, so it names nothing; as paths that may pass symbolic links, and the links a name passes to reach no
-            repository file; an absolute import resolves from every
+            The repository files its import statements name, as paths that
+            may pass symbolic links, and the links a name passes to reach no
+            repository file, every extension module and `.pyc` git stores for
+            a module or package included, beside it, in its `__pycache__` or
+            as the package's `__init__`, through linked directories too; such
+            a binary passed as `path` is never parsed, so it names nothing
+            and is added to `unparsed`, since its own imports are unknown;
+            an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
             without an `__init__.py` or whose name is no Python identifier,
@@ -160,6 +163,7 @@ class ImportGraph:
             imports from above the root.
         """
         if PurePosixPath(path).suffix in BINARY_SUFFIXES:
+            self.unparsed.add(path)
             return set()
         if (path, extra) in self._direct:
             return self._direct[path, extra]
