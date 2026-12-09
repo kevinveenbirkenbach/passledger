@@ -30,8 +30,7 @@ class ImportGraph:
         for path in tree.blobs:
             if PurePosixPath(path).suffix in BINARY_SUFFIXES:
                 directory, _, name = path.rpartition("/")
-                directory = "" if directory == "__pycache__" else directory.removesuffix("/__pycache__")
-                self._binaries.setdefault((directory, name.split(".")[0]), []).append(path)
+                self._binaries.setdefault((_fold(directory), name.split(".")[0]), []).append(path)
 
     def _session(self) -> list[PurePosixPath]:
         if self._session_bases is None:
@@ -50,16 +49,25 @@ class ImportGraph:
                     found.add(candidate)
                 else:
                     found.update(passed)
+                    found |= self._submodule(real)
             found |= self._compiled(stem)
         return found
+
+    def _submodule(self, real: str | None) -> set[str]:
+        parents = PurePosixPath(real).parents if real is not None else ()
+        return {parent.as_posix() for parent in parents if parent.as_posix() in self.tree.blobs}
 
     def _compiled(self, stem: PurePosixPath) -> set[str]:
         return self._binary(stem.parent, stem.name) | self._binary(stem, "__init__")
 
     def _binary(self, directory: PurePosixPath, name: str) -> set[str]:
-        real, passed = self.tree.resolve(directory.as_posix())
-        binaries = self._binaries.get((real, name), []) if real is not None else []
-        return {*binaries, *passed} if binaries else set()
+        found: set[str] = set()
+        for place in (directory, directory / "__pycache__"):
+            real, passed = self.tree.resolve(place.as_posix())
+            binaries = self._binaries.get((_fold(real), name), []) if real is not None else []
+            if binaries:
+                found.update(binaries, passed)
+        return found
 
     def _loads(self, path: str) -> bool:
         real, passed = self.tree.resolve(path)
@@ -158,9 +166,12 @@ class ImportGraph:
             an identifier as Python normalises it or in a string constant
             anywhere else in it too, or that names `__getattr__` other than
             as a method a class body defines, is added to `unparsed`, and so
-            is a repository file it cannot read and, when the repository
-            root holds an `__init__.py`, every file, since pytest then
-            imports from above the root.
+            is a repository file it cannot read, such as the submodule an
+            import reaches into, which counts by its gitlink, and, when the
+            repository
+            root holds an `__init__.py`, every file whose chain of packages
+            reaches the root, since pytest then imports it from above the
+            root.
         """
         if PurePosixPath(path).suffix in BINARY_SUFFIXES:
             self.unparsed.add(path)
@@ -220,13 +231,16 @@ class ImportGraph:
             Every repository file it imports, directly or through others, and
             the `__init__.py` and every compiled `__init__` of every package
             that holds the file or one of those imports, as Python runs them
-            on import; never the file itself.
+            on import, and every compiled form git stores for the file
+            itself, since Python may run one in its place; never the file
+            itself.
             An absolute import in any of them resolves from the `sys.path`
             entries of the test as well, since the test run put them there.
         """
         extra = tuple(self._sys_path(test))
-        seen: set[str] = set()
-        stack = [path]
+        stem = PurePosixPath(path).with_suffix("")
+        seen = self._binary(stem.parent, stem.name)
+        stack = [path, *seen]
         while stack:
             current = stack.pop()
             for dep in self.direct(current, extra) | self._packages(current):
@@ -235,6 +249,10 @@ class ImportGraph:
                     stack.append(dep)
         seen.discard(path)
         return seen
+
+
+def _fold(directory: str) -> str:
+    return "" if directory == "__pycache__" else directory.removesuffix("/__pycache__")
 
 
 def _assigns_plugins(node: ast.AST) -> bool:

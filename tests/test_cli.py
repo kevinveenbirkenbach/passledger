@@ -161,12 +161,18 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"lib/helpers.py": "X = 2\n"})
         self.assertEqual(self.repo.select(), ["tests/test_sess.py"])
 
-    def test_change_of_a_test_own_bytecode_selects_every_python_test(self):
+    def test_change_of_any_stored_bytecode_selects_every_python_test(self):
+        self.repo.write({"tests/__pycache__/stale.cpython-312.pyc": "\x00one"})
+        self.repo.commit("tracked bytecode")
+        self.pass_all()
+        self.repo.write({"tests/__pycache__/stale.cpython-312.pyc": "\x00two"})
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
+
+    def test_test_with_its_own_stored_bytecode_always_runs(self):
         self.repo.write({"tests/__pycache__/test_calc.cpython-312.pyc": "\x00one"})
         self.repo.commit("tracked bytecode")
         self.pass_all()
-        self.repo.write({"tests/__pycache__/test_calc.cpython-312.pyc": "\x00two"})
-        self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
 
     def test_test_importing_a_compiled_module_always_runs(self):
         self.repo.write({"tests/fast.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00", "tests/test_fast.py": "import fast\n"})

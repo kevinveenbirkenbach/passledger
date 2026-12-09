@@ -67,6 +67,12 @@ FILES = {
     "native/starbin/__init__.py": "",
     "native/starbin/ext.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00",
     "vendored/speed.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00",
+    "selfpyc/test_s.py": "",
+    "selfpyc/__pycache__/test_s.cpython-312.pyc": "\x00pyc",
+    "linkedcache/test_l.py": "import mod\n",
+    "linkedcache/mod.py": "",
+    "pyc/linkedcache/mod.cpython-312.pyc": "\x00pyc",
+    "uses_sub.py": "from sub.lib.core import parse\n",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -76,6 +82,7 @@ LINKS = {
     "deep/pkg/__init__.py": "../../../outside/__init__.py",
     "dang/unit/__init__.py": "missing.py",
     "native/viaplug": "../vendored",
+    "linkedcache/__pycache__": "../pyc/linkedcache",
 }
 
 
@@ -145,6 +152,26 @@ class ImportGraphTest(unittest.TestCase):
                 "native/starbin/ext.cpython-312-x86_64-linux-gnu.so",
             },
         )
+
+    def test_compiled_form_of_the_file_itself_counts_and_is_unparsed(self):
+        self.assertEqual(
+            self.graph.closure("selfpyc/test_s.py", "selfpyc/test_s.py"),
+            {"selfpyc/__pycache__/test_s.cpython-312.pyc"},
+        )
+        self.assertEqual(self.graph.unparsed, {"selfpyc/__pycache__/test_s.cpython-312.pyc"})
+
+    def test_bytecode_in_a_linked_pycache_counts_and_is_unparsed(self):
+        self.assertEqual(
+            self.graph.closure("linkedcache/test_l.py", "linkedcache/test_l.py"),
+            {"linkedcache/mod.py", "linkedcache/__pycache__", "pyc/linkedcache/mod.cpython-312.pyc"},
+        )
+        self.assertEqual(self.graph.unparsed, {"pyc/linkedcache/mod.cpython-312.pyc"})
+
+    def test_import_inside_a_submodule_counts_its_gitlink_unparsed(self):
+        blobs = {**dict.fromkeys([*FILES, *LINKS], "blob"), "sub/lib": "160000:" + "0" * 40}
+        graph = ImportGraph(self.root, Tree(blobs, LINKS, self.root, True), (".",))
+        self.assertEqual(graph.closure("uses_sub.py", "uses_sub.py"), {"sub/lib"})
+        self.assertEqual(graph.unparsed, {"sub/lib"})
 
     def test_compiled_init_of_the_file_package_counts(self):
         self.assertEqual(

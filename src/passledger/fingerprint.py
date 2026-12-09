@@ -79,8 +79,9 @@ class Inputs:
             `.pyc`) the tree stores, since Python may load one in place of
             any source, with every symbolic link passed and every file
             reached; `parsed` is false when Python could not parse the test or
-            a file of its closure, or the closure imports a compiled module,
-            whose own imports passledger cannot see.
+            a file of its closure, or the closure imports a compiled module or
+            the tree stores a compiled form of the test or a conftest, whose
+            own imports passledger cannot see.
         """
         if test not in self._needs:
             own = {test, *self.sources[test]}
