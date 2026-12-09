@@ -56,10 +56,15 @@ FILES = {
     "hy-dir/__init__.py": "",
     "hy-dir/test_h.py": "import helpers\n",
     "hy-dir/helpers.py": "",
-    "native/test_n.py": "import fast\nimport old\nimport cached\n",
-    "native/fast.cpython-312-x86_64-linux-gnu.so": "",
-    "native/old.pyc": "",
-    "native/__pycache__/cached.cpython-312.pyc": "",
+    "native/test_n.py": "import fast\nimport old\nimport cached\nimport cpkg\nimport viaplug.speed\nfrom starbin import *\n",
+    "native/fast.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00",
+    "native/old.pyc": "\x00pyc",
+    "native/cached.py": "",
+    "native/__pycache__/cached.cpython-312.pyc": "\x00pyc",
+    "native/cpkg/__init__.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00",
+    "native/starbin/__init__.py": "",
+    "native/starbin/ext.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00",
+    "vendored/speed.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -68,6 +73,7 @@ LINKS = {
     "linked/conftest.py": "../../away.py",
     "deep/pkg/__init__.py": "../../../outside/__init__.py",
     "dang/unit/__init__.py": "missing.py",
+    "native/viaplug": "../vendored",
 }
 
 
@@ -109,11 +115,22 @@ class ImportGraphTest(unittest.TestCase):
     def test_absolute_import_resolves_beside_a_file_outside_packages(self):
         self.assertEqual(self.graph.closure("loose/test_x.py", "loose/test_x.py"), {"loose/helpers.py"})
 
-    def test_import_of_a_tracked_extension_or_sourceless_module_counts(self):
+    def test_compiled_modules_count_without_being_parsed(self):
         self.assertEqual(
             self.graph.closure("native/test_n.py", "native/test_n.py"),
-            {"native/fast.cpython-312-x86_64-linux-gnu.so", "native/old.pyc"},
+            {
+                "native/fast.cpython-312-x86_64-linux-gnu.so",
+                "native/old.pyc",
+                "native/cached.py",
+                "native/__pycache__/cached.cpython-312.pyc",
+                "native/cpkg/__init__.cpython-312-x86_64-linux-gnu.so",
+                "native/viaplug",
+                "vendored/speed.cpython-312-x86_64-linux-gnu.so",
+                "native/starbin/__init__.py",
+                "native/starbin/ext.cpython-312-x86_64-linux-gnu.so",
+            },
         )
+        self.assertEqual(self.graph.unparsed, set())
 
     def test_absolute_import_resolves_beside_a_conftest_above(self):
         self.assertEqual(self.graph.closure("suite/unit/test_y.py", "suite/unit/test_y.py"), {"suite/shared.py"})

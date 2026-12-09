@@ -27,9 +27,10 @@ class ImportGraph:
         self._parsed: dict[str, tuple[ast.Module | None, bytes]] = {}
         self._binaries: dict[tuple[str, str], list[str]] = {}
         for path in tree.blobs:
-            file = PurePosixPath(path)
-            if file.suffix in BINARY_SUFFIXES:
-                self._binaries.setdefault((file.parent.as_posix(), file.name.split(".")[0]), []).append(path)
+            if PurePosixPath(path).suffix in BINARY_SUFFIXES:
+                directory, _, name = path.rpartition("/")
+                directory = "" if directory == "__pycache__" else directory.removesuffix("/__pycache__")
+                self._binaries.setdefault((directory, name.split(".")[0]), []).append(path)
 
     def _session(self) -> list[PurePosixPath]:
         if self._session_bases is None:
@@ -48,7 +49,15 @@ class ImportGraph:
                     found.add(candidate)
                 else:
                     found.update(passed)
-            found.update(self._binaries.get((stem.parent.as_posix(), stem.name), ()))
+            found |= self._compiled(stem)
+        return found
+
+    def _compiled(self, stem: PurePosixPath) -> set[str]:
+        found: set[str] = set()
+        for directory, name in ((stem.parent, stem.name), (stem, "__init__")):
+            real, passed = self.tree.resolve(directory.as_posix())
+            binaries = self._binaries.get((real, name), []) if real is not None else []
+            found.update(binaries, passed if binaries else ())
         return found
 
     def _loads(self, path: str) -> bool:
@@ -59,7 +68,7 @@ class ImportGraph:
         if not self._loads(f"{package}/__init__.py"):
             return set()
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
-        return set().union(*(self._module_files(package, [name.removesuffix(".py")]) for name in names))
+        return set().union(*(self._module_files(package, [name.split(".")[0]]) for name in names))
 
     def _basedirs(self, path: str) -> list[PurePosixPath]:
         base = PurePosixPath(path).parent
@@ -124,9 +133,11 @@ class ImportGraph:
                 those of the test that imports the file.
 
         Returns:
-            The repository files its import statements name, a module's
-            extension modules and sourceless `.pyc` beside it included, as paths that
-            may pass symbolic links, and the links a name passes to reach no
+            The repository files its import statements name, every extension
+            module and `.pyc` git stores for a module or package included,
+            beside it, in its `__pycache__` or as the package's `__init__`,
+            through linked directories too; such a binary is an input but
+            never parsed, so it names nothing; as paths that may pass symbolic links, and the links a name passes to reach no
             repository file; an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
@@ -148,6 +159,8 @@ class ImportGraph:
             root holds an `__init__.py`, every file, since pytest then
             imports from above the root.
         """
+        if PurePosixPath(path).suffix in BINARY_SUFFIXES:
+            return set()
         if (path, extra) in self._direct:
             return self._direct[path, extra]
         deps: set[str] = set()
