@@ -51,6 +51,23 @@ class TreeTest(unittest.TestCase):
             tree = Tree(dict.fromkeys(["src/real.py", "helpers.py"], "blob"), {"helpers.py": f"{tmp}/alias/src/real.py"}, repo)
             self.assertEqual(tree.resolve("helpers.py"), ("src/real.py", ("helpers.py",)))
 
+    def test_coming_back_in_follows_the_tree_links_not_the_disk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            (repo / "v2").mkdir(parents=True)
+            (repo / "lib").symlink_to("v2")
+            Path(tmp, "alias").symlink_to(repo)
+            links = {"lib": "v1", "helpers.py": f"{tmp}/alias/lib/x.py"}
+            tree = Tree(dict.fromkeys(["v1/x.py", "v2/x.py", *links], "blob"), links, repo)
+            self.assertEqual(tree.resolve("helpers.py"), ("v1/x.py", ("helpers.py", "lib")))
+
+    def test_a_link_loop_outside_the_tree_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "one").symlink_to(Path(tmp, "two"))
+            Path(tmp, "two").symlink_to(Path(tmp, "one"))
+            tree = Tree({"helpers.py": "blob"}, {"helpers.py": f"{tmp}/one/x.py"}, Path(tmp, "repo"))
+            self.assertIsNone(tree.resolve("helpers.py")[0])
+
     def test_inputs_hold_the_links_passed_and_the_file_reached(self):
         self.assertEqual(self.tree.inputs({"lib/alias.py"}), {"lib", "util/alias.py", "real/impl.py"})
 

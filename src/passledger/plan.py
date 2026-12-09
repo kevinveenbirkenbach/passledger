@@ -19,6 +19,7 @@ from passledger.ledger import Ledger
 from passledger.patterns import select
 
 SUITE_ENV = "PASSLEDGER_SUITE"
+STDERR = 2
 
 
 @dataclass
@@ -78,7 +79,8 @@ def _proves(config: Config, suite: str, sha: str) -> bool:
         raise ConfigError("base-proof names no command")
     env = {**os.environ, LEDGER_ENV: str(config.ledger), SUITE_ENV: suite}
     try:
-        return subprocess.run(argv, cwd=config.root, env=env, check=False).returncode == 0
+        proof = subprocess.run(argv, cwd=config.root, env=env, stdin=subprocess.DEVNULL, stdout=STDERR, check=False)
+        return proof.returncode == 0
     except OSError as exc:
         raise ConfigError(f"base-proof cannot run {argv[0]!r}: {exc}") from exc
 

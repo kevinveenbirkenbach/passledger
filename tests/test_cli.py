@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import os
+import subprocess
+import sys
 import unittest
 
 from tests.repo import CONFIG, Repo
@@ -299,6 +301,12 @@ class BaseProofTest(unittest.TestCase):
         self.assertEqual(repo.select(), ["tests/test_calc.py"])
         repo.run("prune", "--older-than", "0s")
         self.assertIn("tests/test_calc.py", repo.select())
+
+    def test_proof_command_output_stays_out_of_the_selection(self):
+        repo = self.repo_with_proof("echo tests/test_calc.py")
+        argv = [sys.executable, "-m", "passledger", "-C", str(repo.root), "select", "--suite", "unit"]
+        out = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.split(), ["tests/test_other.py"])
 
     def test_proof_command_receives_the_suite(self):
         repo = self.repo_with_proof("sh -c 'test {suite} = $PASSLEDGER_SUITE'")

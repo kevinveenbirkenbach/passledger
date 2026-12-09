@@ -136,6 +136,10 @@ def _parts(path: str) -> list[str]:
     return [part for part in path.split("/") if part not in ("", ".")]
 
 
+def _reached(done: list[str], outside: list[str] | None, links: int) -> str | None:
+    return "/".join(done) if outside is None and links <= SYMLINK_DEPTH else None
+
+
 @dataclass
 class Tree:
     """
@@ -169,43 +173,49 @@ class Tree:
             its root, resolving every symbolic link component by component
             from the tree's own link texts, and the links passed on the way.
             Outside the repository, where an absolute link or a `..` above
-            the root leads, every step is resolved on the filesystem, and the
-            path comes back into the tree where that real position lies
-            inside the root's real path. The path is None when it ends outside
-            the repository or passes more than 40 links, as the kernel stops
-            there.
+            the root leads, each step follows the filesystem's link there,
+            one component at a time, and the path comes back into the tree
+            where a step lands inside the root's real path; from there the
+            tree's own link texts count again. The path is None when it ends
+            outside the repository or passes more than 40 links, outside ones
+            included, as the kernel stops there.
         """
         pending = _parts(path)
         done: list[str] = []
         passed: list[str] = []
         outside: list[str] | None = None
-        while pending:
+        hops = 0
+        while pending and len(passed) + hops <= SYMLINK_DEPTH:
             part = pending.pop(0)
             if outside is not None:
-                outside, back = self._outside(outside, part)
+                outside, back, hop = self._outside(outside, part)
+                hops += hop
                 pending[:0] = back
             elif part == ".." and done:
                 done.pop()
             elif part == "..":
-                outside, back = self._outside(list(self._real.parts[1:]), part)
-                pending[:0] = back
+                outside, back, _ = self._outside(list(self._real.parts[1:]), part)
             elif (here := "/".join([*done, part])) in self.links:
                 passed.append(here)
-                if len(passed) > SYMLINK_DEPTH:
-                    return None, tuple(passed)
                 pending[:0] = _parts(self.links[here])
-                if self.links[here].startswith("/"):
-                    done, outside = [], []
+                done, outside = self._rooted(here, done, outside)
             else:
                 done.append(part)
-        return (None if outside is not None else "/".join(done)), tuple(passed)
+        return _reached(done, outside, len(passed) + hops), tuple(passed)
 
-    def _outside(self, position: list[str], part: str) -> tuple[list[str] | None, list[str]]:
-        moved = PurePosixPath("/", *position, part)
-        real = self._real if moved == self._real else PurePosixPath(os.path.realpath(moved))
-        if real.is_relative_to(self._real):
-            return None, list(real.relative_to(self._real).parts)
-        return list(real.parts[1:]), []
+    def _rooted(self, link: str, done: list[str], outside: list[str] | None) -> tuple[list[str], list[str] | None]:
+        return ([], []) if self.links[link].startswith("/") else (done, outside)
+
+    def _outside(self, position: list[str], part: str) -> tuple[list[str] | None, list[str], int]:
+        if part == "..":
+            return position[:-1], [], 0
+        step = PurePosixPath("/", *position, part)
+        if step.is_relative_to(self._real):
+            return None, list(step.relative_to(self._real).parts), 0
+        if not os.path.islink(step):
+            return [*position, part], [], 0
+        target = os.readlink(step)
+        return ([] if target.startswith("/") else position), _parts(target), 1
 
     def is_file(self, path: str) -> bool:
         """
