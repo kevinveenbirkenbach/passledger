@@ -35,19 +35,7 @@ class Inputs:
         self.graph = ImportGraph(config.root, tree, config.python_roots)
         self._matches: dict[tuple[str, ...], tuple[str, ...]] = {}
         self._needs: dict[str, Needs] = {}
-        self._session: set[str] | None = None
-
-    def session(self) -> set[str]:
-        """
-        Returns:
-            Every `conftest.py` of the tree and the import closure of each,
-            since pytest loads the conftests of every collected directory into
-            one session whose hooks reach every test it runs.
-        """
-        if self._session is None:
-            conftests = {path for path in self.files if PurePosixPath(path).name == "conftest.py"}
-            self._session = conftests.union(*(self.graph.closure(conftest, conftest) for conftest in conftests))
-        return self._session
+        self.conftests = {path for path in self.files if PurePosixPath(path).name == "conftest.py"}
 
     def _mirror_sources(self) -> dict[str, list[str]]:
         sources: dict[str, list[str]] = defaultdict(list)
@@ -85,16 +73,19 @@ class Inputs:
             What decides the test's outcome besides the global inputs: its
             `covers:` values, or those of the first matching default rule when
             it declares none, and its own paths: the test, its mirrored sources
-            and, for a Python test, every `conftest.py` above it and the import
-            closure of the test and those, and the `session` files, with every symbolic link passed and
-            every file reached; `parsed` is false when Python could not parse
+            and, for a Python test, every `conftest.py` above it and every
+            other one the tree stores, since pytest loads those of every
+            collected directory into one session whose hooks reach every test,
+            and the import closure of the test and those, resolved from the
+            test's `sys.path`, with every symbolic link passed and every file
+            reached; `parsed` is false when Python could not parse
             the test or a file of its closure, so the closure may miss imports.
         """
         if test not in self._needs:
             own = {test, *self.sources[test]}
             if test.endswith(".py"):
-                roots = {test, *self.graph.conftests(test)}
-                own |= roots.union(*(self.graph.closure(root, test) for root in roots), self.session())
+                roots = {test, *self.graph.conftests(test), *self.conftests}
+                own |= roots.union(*(self.graph.closure(root, test) for root in roots))
             parsed = not own & self.graph.unparsed
             self._needs[test] = Needs(self._patterns(test), tuple(sorted(self.tree.inputs(own))), parsed)
         return self._needs[test]
