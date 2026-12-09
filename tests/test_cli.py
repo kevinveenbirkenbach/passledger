@@ -95,7 +95,7 @@ class SelectRecordTest(unittest.TestCase):
         os.utime(report, ns=(0, 0))
         code, _, err = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
         self.assertEqual(code, 1)
-        self.assertIn("older than the plan", err)
+        self.assertIn("not newer than the plan", err)
         self.assertEqual(self.repo.select(), ALL)
 
     def test_plan_that_is_no_object_exits_2(self):
@@ -219,6 +219,15 @@ class SelectRecordTest(unittest.TestCase):
         code, _, err = self.repo.run("select", "--suite", "unit", "data")
         self.assertEqual(code, 2)
         self.assertIn("matches no test file", err)
+
+    def test_test_path_a_runner_would_split_exits_2(self):
+        for name in ("tests/test_z.py -ktest_good z.py", "tests/-k/test_x.py", "tests/test_\x7f.py"):
+            with self.subTest(name):
+                self.repo.write({name: "import unittest\n"})
+                code, out, err = self.repo.run("select", "--suite", "unit", "--all")
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("would split or read as options", err)
+                (self.repo.root / name).unlink()
 
     def test_scope_that_does_not_exist_exits_2(self):
         code, _, err = self.repo.run("select", "--suite", "unit", "tests/test_missing.py")

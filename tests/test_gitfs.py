@@ -39,7 +39,7 @@ class TreeTest(unittest.TestCase):
                 self.assertEqual(self.tree.resolve(path), expected)
 
     def test_resolve_stops_where_the_kernel_stops(self):
-        for path in ("out/file.py", "abs", "away", "a/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/keep.txt"):
+        for path in ("out/file.py", "abs", "away", "impl.py/../impl.py", "missing/../impl.py", "a/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/c/keep.txt"):
             with self.subTest(path):
                 self.assertIsNone(self.tree.resolve(path)[0])
 
@@ -60,6 +60,17 @@ class TreeTest(unittest.TestCase):
             links = {"lib": "v1", "helpers.py": f"{tmp}/alias/lib/x.py"}
             tree = Tree(dict.fromkeys(["v1/x.py", "v2/x.py", *links], "blob"), links, repo)
             self.assertEqual(tree.resolve("helpers.py"), ("v1/x.py", ("helpers.py", "lib")))
+
+    def test_dot_dot_outside_after_no_directory_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            repo.mkdir()
+            Path(tmp, "file").touch()
+            for target in ("missing", "file"):
+                with self.subTest(target):
+                    links = {"helpers.py": f"{tmp}/{target}/../repo/src/real.py"}
+                    tree = Tree(dict.fromkeys(["src/real.py", "helpers.py"], "blob"), links, repo)
+                    self.assertIsNone(tree.resolve("helpers.py")[0])
 
     def test_a_link_loop_outside_the_tree_stops(self):
         with tempfile.TemporaryDirectory() as tmp:

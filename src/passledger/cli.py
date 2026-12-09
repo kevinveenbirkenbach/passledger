@@ -19,6 +19,7 @@ from passledger.lint import covers_findings, mirror_findings
 from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+UNSAFE = re.compile(r"(?:^|/)-|[\s\x00-\x1f\x7f-\x9f]")
 
 
 def _age(value: str) -> float:
@@ -47,6 +48,9 @@ def _select(config: Config, args: argparse.Namespace) -> int:
         ledger.close()
     if not selection.total:
         raise ConfigError(f"suite {args.suite!r} matches no test file{' in the given paths' if scope else ''}")
+    unsafe = sorted(test for test in selection.selected if UNSAFE.search(test))
+    if unsafe:
+        raise ConfigError(f"test paths a runner would split or read as options: {unsafe!r}")
     if args.plan:
         args.plan.parent.mkdir(parents=True, exist_ok=True)
         args.plan.write_text(json.dumps(selection.selected, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -84,9 +88,9 @@ def _failing(by_file: dict, fingerprints: dict[str, str]) -> list[str]:
 
 def _record(config: Config, args: argparse.Namespace) -> int:
     fingerprints = _plan_file(args.plan)
-    stale = [str(r) for r in args.reports if r.stat().st_mtime_ns < args.plan.stat().st_mtime_ns]
+    stale = [str(r) for r in args.reports if r.stat().st_mtime_ns <= args.plan.stat().st_mtime_ns]
     if stale:
-        print(f"passledger: {', '.join(stale)} older than the plan {args.plan}; nothing recorded", file=sys.stderr)
+        print(f"passledger: {', '.join(stale)} not newer than the plan {args.plan}; nothing recorded", file=sys.stderr)
         return 1
     by_file = results(args.reports, sorted(fingerprints), config.root)
     now = current(config, args.suite, sorted(fingerprints))

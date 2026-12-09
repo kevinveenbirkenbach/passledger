@@ -5,6 +5,7 @@ import io
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from passledger.cli import main
@@ -87,4 +88,6 @@ class Repo:
         report = self.root / "build" / name
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(f"<testsuites><testsuite>{''.join(rows)}</testsuite></testsuites>", encoding="utf-8")
+        later = time.time_ns() + 10**9
+        os.utime(report, ns=(later, later))
         return report

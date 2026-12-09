@@ -177,8 +177,9 @@ class Tree:
             one component at a time, and the path comes back into the tree
             where a step lands inside the root's real path; from there the
             tree's own link texts count again. The path is None when it ends
-            outside the repository or passes more than 40 links, outside ones
-            included, as the kernel stops there.
+            outside the repository, passes more than 40 links, outside ones
+            included, or meets a `..` after a component that is no directory,
+            as the kernel stops there.
         """
         pending = _parts(path)
         done: list[str] = []
@@ -187,6 +188,8 @@ class Tree:
         hops = 0
         while pending and len(passed) + hops <= SYMLINK_DEPTH:
             part = pending.pop(0)
+            if part == ".." and not self._is_dir(done, outside):
+                return None, tuple(passed)
             if outside is not None:
                 outside, back, hop = self._outside(outside, part)
                 hops += hop
@@ -194,7 +197,7 @@ class Tree:
             elif part == ".." and done:
                 done.pop()
             elif part == "..":
-                outside, back, _ = self._outside(list(self._real.parts[1:]), part)
+                outside = list(self._real.parts[1:-1])
             elif (here := "/".join([*done, part])) in self.links:
                 passed.append(here)
                 pending[:0] = _parts(self.links[here])
@@ -202,6 +205,11 @@ class Tree:
             else:
                 done.append(part)
         return _reached(done, outside, len(passed) + hops), tuple(passed)
+
+    def _is_dir(self, done: list[str], outside: list[str] | None) -> bool:
+        if outside is None:
+            return "/".join(done) in self._dirs
+        return os.path.isdir(PurePosixPath("/", *outside))
 
     def _rooted(self, link: str, done: list[str], outside: list[str] | None) -> tuple[list[str], list[str] | None]:
         return ([], []) if self.links[link].startswith("/") else (done, outside)
