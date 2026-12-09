@@ -53,19 +53,19 @@ class ImportGraph:
         return found
 
     def _compiled(self, stem: PurePosixPath) -> set[str]:
-        found: set[str] = set()
-        for directory, name in ((stem.parent, stem.name), (stem, "__init__")):
-            real, passed = self.tree.resolve(directory.as_posix())
-            binaries = self._binaries.get((real, name), []) if real is not None else []
-            found.update(binaries, passed if binaries else ())
-        return found
+        return self._binary(stem.parent, stem.name) | self._binary(stem, "__init__")
+
+    def _binary(self, directory: PurePosixPath, name: str) -> set[str]:
+        real, passed = self.tree.resolve(directory.as_posix())
+        binaries = self._binaries.get((real, name), []) if real is not None else []
+        return {*binaries, *passed} if binaries else set()
 
     def _loads(self, path: str) -> bool:
         real, passed = self.tree.resolve(path)
         return real in self.tree.blobs or bool(passed)
 
     def _submodules(self, package: PurePosixPath) -> set[str]:
-        if not self._loads(f"{package}/__init__.py"):
+        if not self._loads(f"{package}/__init__.py") and not self._binary(package, "__init__"):
             return set()
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
         return set().union(*(self._module_files(package, [name.split(".")[0]]) for name in names))
@@ -201,8 +201,9 @@ class ImportGraph:
         return set()
 
     def _packages(self, path: str) -> set[str]:
-        inits = ((parent / "__init__.py").as_posix() for parent in PurePosixPath(path).parents)
-        return {init for init in inits if self._loads(init)}
+        parents = PurePosixPath(path).parents
+        inits = {init for parent in parents if self._loads(init := (parent / "__init__.py").as_posix())}
+        return inits.union(*(self._binary(parent, "__init__") for parent in parents))
 
     def closure(self, path: str, test: str) -> set[str]:
         """
@@ -213,8 +214,9 @@ class ImportGraph:
 
         Returns:
             Every repository file it imports, directly or through others, and
-            the `__init__.py` of every package that holds the file or one of
-            those imports, as Python runs them on import; never the file itself.
+            the `__init__.py` and every compiled `__init__` of every package
+            that holds the file or one of those imports, as Python runs them
+            on import; never the file itself.
             An absolute import in any of them resolves from the `sys.path`
             entries of the test as well, since the test run put them there.
         """

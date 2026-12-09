@@ -56,7 +56,9 @@ FILES = {
     "hy-dir/__init__.py": "",
     "hy-dir/test_h.py": "import helpers\n",
     "hy-dir/helpers.py": "",
-    "native/test_n.py": "import fast\nimport old\nimport cached\nimport cpkg\nimport viaplug.speed\nfrom starbin import *\n",
+    "native/test_n.py": "import fast\nimport old\nimport cached\nimport viaplug.speed\nfrom starbin import *\nfrom cpkg import *\n",
+    "native/cpkg/helper.py": "",
+    "native/cpkg/test_c.py": "",
     "native/fast.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00",
     "native/old.pyc": "\x00pyc",
     "native/cached.py": "",
@@ -124,6 +126,8 @@ class ImportGraphTest(unittest.TestCase):
                 "native/cached.py",
                 "native/__pycache__/cached.cpython-312.pyc",
                 "native/cpkg/__init__.cpython-312-x86_64-linux-gnu.so",
+                "native/cpkg/helper.py",
+                "native/cpkg/test_c.py",
                 "native/viaplug",
                 "vendored/speed.cpython-312-x86_64-linux-gnu.so",
                 "native/starbin/__init__.py",
@@ -131,6 +135,12 @@ class ImportGraphTest(unittest.TestCase):
             },
         )
         self.assertEqual(self.graph.unparsed, set())
+
+    def test_compiled_init_of_the_file_package_counts(self):
+        self.assertEqual(
+            self.graph.closure("native/cpkg/test_c.py", "native/cpkg/test_c.py"),
+            {"native/cpkg/__init__.cpython-312-x86_64-linux-gnu.so"},
+        )
 
     def test_absolute_import_resolves_beside_a_conftest_above(self):
         self.assertEqual(self.graph.closure("suite/unit/test_y.py", "suite/unit/test_y.py"), {"suite/shared.py"})
