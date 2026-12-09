@@ -5,6 +5,8 @@ from pathlib import Path, PurePosixPath
 
 from passledger.gitfs import Tree
 
+BINARY_SUFFIXES = {".so", ".pyd", ".pyc"}
+
 
 class ImportGraph:
     """
@@ -22,10 +24,18 @@ class ImportGraph:
         self._direct: dict[tuple[str, tuple[PurePosixPath, ...]], set[str]] = {}
         self.stored_conftests = {path for path in tree.blobs if PurePosixPath(path).name == "conftest.py"}
         self._session_bases: list[PurePosixPath] | None = None
+        self._parsed: dict[str, tuple[ast.Module | None, bytes]] = {}
+        self._binaries: dict[tuple[str, str], list[str]] = {}
+        for path in tree.blobs:
+            file = PurePosixPath(path)
+            if file.suffix in BINARY_SUFFIXES:
+                self._binaries.setdefault((file.parent.as_posix(), file.name.split(".")[0]), []).append(path)
 
     def _session(self) -> list[PurePosixPath]:
         if self._session_bases is None:
-            self._session_bases = [base for conftest in sorted(self.stored_conftests) for base in self._basedirs(conftest)]
+            self._session_bases = [
+                base for conftest in sorted(self.stored_conftests) for base in self._basedirs(conftest)
+            ]
         return self._session_bases
 
     def _module_files(self, base: PurePosixPath, parts: list[str]) -> set[str]:
@@ -38,6 +48,7 @@ class ImportGraph:
                     found.add(candidate)
                 else:
                     found.update(passed)
+            found.update(self._binaries.get((stem.parent.as_posix(), stem.name), ()))
         return found
 
     def _loads(self, path: str) -> bool:
@@ -74,16 +85,20 @@ class ImportGraph:
         return {conftest for conftest in candidates if self._loads(conftest)}
 
     def _sys_path(self, path: str) -> list[PurePosixPath]:
-        return [
-            *(PurePosixPath(root) for root in self.python_roots),
-            *self._basedirs(path),
-            *(base for conftest in self.conftests(path) for base in self._basedirs(conftest)),
-            *self._session(),
-        ]
+        return list(
+            dict.fromkeys(
+                [
+                    *(PurePosixPath(root) for root in self.python_roots),
+                    *self._basedirs(path),
+                    *(base for conftest in self.conftests(path) for base in self._basedirs(conftest)),
+                    *self._session(),
+                ]
+            )
+        )
 
     def _bases(self, path: str, extra: tuple[PurePosixPath, ...], level: int) -> list[PurePosixPath]:
         if not level:
-            return [*self._sys_path(path), *extra]
+            return list(dict.fromkeys([*self._sys_path(path), *extra]))
         base = PurePosixPath(path).parent
         for _ in range(level - 1):
             base = base.parent
@@ -109,7 +124,8 @@ class ImportGraph:
                 those of the test that imports the file.
 
         Returns:
-            The repository files its import statements name, as paths that
+            The repository files its import statements name, a module's
+            extension modules and sourceless `.pyc` beside it included, as paths that
             may pass symbolic links, and the links a name passes to reach no
             repository file; an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
@@ -147,6 +163,11 @@ class ImportGraph:
         return deps
 
     def _parse(self, path: str) -> tuple[ast.Module | None, bytes]:
+        if path not in self._parsed:
+            self._parsed[path] = self._read(path)
+        return self._parsed[path]
+
+    def _read(self, path: str) -> tuple[ast.Module | None, bytes]:
         try:
             source = (self.root / path).read_bytes()
         except OSError:

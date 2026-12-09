@@ -253,6 +253,12 @@ class SelectRecordTest(unittest.TestCase):
                 self.assertIn("would split or read as options", err)
                 (self.repo.root / name).unlink()
 
+    def test_test_path_a_runner_would_read_as_an_argument_file_exits_2(self):
+        self.repo.write({"pyproject.toml": CONFIG.replace('"tests/**/test_*.py"', '"**/test_*.py"'), "@x/test_a.py": ""})
+        code, out, err = self.repo.run("select", "--suite", "unit", "--all")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("'@x/test_a.py'", err)
+
     def test_scope_that_does_not_exist_exits_2(self):
         code, _, err = self.repo.run("select", "--suite", "unit", "tests/test_missing.py")
         self.assertEqual(code, 2)

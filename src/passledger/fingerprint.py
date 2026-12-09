@@ -34,6 +34,7 @@ class Inputs:
         self.graph = ImportGraph(config.root, tree, config.python_roots)
         self._matches: dict[tuple[str, ...], tuple[str, ...]] = {}
         self._needs: dict[str, Needs] = {}
+
     def _mirror_sources(self) -> dict[str, list[str]]:
         sources: dict[str, list[str]] = defaultdict(list)
         for path in sorted(self.files):

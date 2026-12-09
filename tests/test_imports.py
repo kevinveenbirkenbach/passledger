@@ -56,6 +56,10 @@ FILES = {
     "hy-dir/__init__.py": "",
     "hy-dir/test_h.py": "import helpers\n",
     "hy-dir/helpers.py": "",
+    "native/test_n.py": "import fast\nimport old\nimport cached\n",
+    "native/fast.cpython-312-x86_64-linux-gnu.so": "",
+    "native/old.pyc": "",
+    "native/__pycache__/cached.cpython-312.pyc": "",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -104,6 +108,12 @@ class ImportGraphTest(unittest.TestCase):
 
     def test_absolute_import_resolves_beside_a_file_outside_packages(self):
         self.assertEqual(self.graph.closure("loose/test_x.py", "loose/test_x.py"), {"loose/helpers.py"})
+
+    def test_import_of_a_tracked_extension_or_sourceless_module_counts(self):
+        self.assertEqual(
+            self.graph.closure("native/test_n.py", "native/test_n.py"),
+            {"native/fast.cpython-312-x86_64-linux-gnu.so", "native/old.pyc"},
+        )
 
     def test_absolute_import_resolves_beside_a_conftest_above(self):
         self.assertEqual(self.graph.closure("suite/unit/test_y.py", "suite/unit/test_y.py"), {"suite/shared.py"})
