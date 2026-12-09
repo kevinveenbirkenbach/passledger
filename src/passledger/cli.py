@@ -45,6 +45,8 @@ def _select(config: Config, args: argparse.Namespace) -> int:
         selection = plan(config, ledger, args.suite, scope, args.all)
     finally:
         ledger.close()
+    if not selection.total:
+        raise ConfigError(f"suite {args.suite!r} matches no test file{' in the given paths' if scope else ''}")
     if args.plan:
         args.plan.parent.mkdir(parents=True, exist_ok=True)
         args.plan.write_text(json.dumps(selection.selected, indent=1, sort_keys=True) + "\n", encoding="utf-8")

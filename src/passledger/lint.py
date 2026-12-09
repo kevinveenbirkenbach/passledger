@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from passledger.config import Config, inside
+from passledger.config import Config, ConfigError, inside
 from passledger.patterns import declared, matcher, select
 
 
@@ -16,7 +16,10 @@ def _text(config: Config, path: str) -> str:
 def _baseline(config: Config) -> set[str]:
     if config.baseline is None or not config.baseline.is_file():
         return set()
-    lines = config.baseline.read_text(encoding="utf-8").splitlines()
+    try:
+        lines = config.baseline.read_text(encoding="utf-8").splitlines()
+    except ValueError as exc:
+        raise ConfigError(f"{config.baseline} is no UTF-8 text: {exc}") from exc
     return {line.strip() for line in lines if line.strip()}
 
 

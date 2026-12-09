@@ -90,6 +90,10 @@ class JunitTest(unittest.TestCase):
         by_file = self.fold_reports([UNOWNED, OWNED], ["tests/test_a.py", "tests/test_b.py"])
         self.assertFalse(by_file["tests/test_a.py"].passed)
 
+    def test_a_collection_error_fails_a_planned_file_no_case_names(self):
+        xml = '<testsuite errors="1"><testcase classname="" name="tests.test_b"><error/></testcase></testsuite>'
+        self.assertFalse(self.fold(xml)["tests/test_b.py"].passed)
+
     def test_a_failing_classname_in_one_report_fails_its_owner_in_another(self):
         inherited = (
             '<testsuite failures="1"><testcase classname="Tests.A" name="inherited" file="tests/test_b.py">'

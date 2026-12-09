@@ -213,6 +213,11 @@ class SelectRecordTest(unittest.TestCase):
         self.assertEqual(self.repo.select("./tests/test_other.py"), ["tests/test_other.py"])
         self.assertEqual(self.repo.select("."), ALL)
 
+    def test_scope_holding_no_test_exits_2(self):
+        code, _, err = self.repo.run("select", "--suite", "unit", "data")
+        self.assertEqual(code, 2)
+        self.assertIn("matches no test file", err)
+
     def test_scope_that_does_not_exist_exits_2(self):
         code, _, err = self.repo.run("select", "--suite", "unit", "tests/test_missing.py")
         self.assertEqual(code, 2)

@@ -4,6 +4,7 @@ import os
 import re
 import string
 import tomllib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,9 +12,13 @@ LEDGER_ENV = "PASSLEDGER_DB"
 
 
 class _NameFormatter(string.Formatter):
-    def format_field(self, value: object, format_spec: str) -> str:
+    def get_value(self, key: int | str, args: Sequence[object], kwargs: Mapping[str, object]) -> object:
+        value = super().get_value(key, args, kwargs)
         if value is None:
-            raise ValueError("a named group took no part in the match")
+            raise ValueError(f"the named group {key!r} took no part in the match")
+        return value
+
+    def format_field(self, value: object, format_spec: str) -> str:
         text = str(value)
         if format_spec == "snake":
             return text.replace("-", "_")
@@ -51,7 +56,7 @@ class Rule:
 def _fill(template: str, fields: dict[str, str | None]) -> str:
     try:
         return _FORMATTER.format(template, **fields)
-    except (KeyError, IndexError, AttributeError, ValueError) as exc:
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError) as exc:
         raise ConfigError(f"template {template!r}: {exc!r}") from exc
 
 

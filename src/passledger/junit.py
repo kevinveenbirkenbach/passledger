@@ -82,7 +82,8 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         counters count as zero), on a case placed outside `known` or on a
         case whose `file`, enclosing suite `file` and `classname` name
         different files, as for an inherited test, or whose `classname` fits
-        several known files, fails every file of every report given.
+        several known files, fails every known file, a known file no case
+        names included, as for a collection error.
     """
     by_file: dict[str, FileResult] = {}
     placed: list[Placed] = []
@@ -97,8 +98,8 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
             total.cases += result.cases
             total.duration += result.duration
     _fail_shared_classnames(by_file, placed)
-    for result in by_file.values() if unowned else ():
-        result.passed = False
+    for path in known if unowned else ():
+        by_file.setdefault(path, FileResult()).passed = False
     return by_file
 
 

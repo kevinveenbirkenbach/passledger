@@ -67,6 +67,15 @@ class LintTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("src/a.py is listed but has a test", out[0])
 
+    def test_baseline_that_is_no_utf8_exits_2(self):
+        config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)
+        repo = Repo({"src/a.py": ""}, config)
+        self.addCleanup(repo.close)
+        (repo.root / "baseline.txt").write_bytes(b"\xff\n")
+        code, _, err = repo.run("lint")
+        self.assertEqual(code, 2)
+        self.assertIn("no UTF-8", err)
+
     def test_baseline_outside_the_repository_exits_2(self):
         config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "../outside.txt"\n', 1)
         code, _ = self.lint({"src/a.py": ""}, config)
