@@ -6,6 +6,8 @@ from pathlib import Path, PurePosixPath
 from passledger.gitfs import Tree
 
 BINARY_SUFFIXES = {".so", ".pyd", ".pyc"}
+IMPORT_PATH_NAMES = (b"sys.path", b"meta_path", b"path_hooks", b"path_importer_cache", b"addsitedir", b"PYTHONPATH")
+PATH_MODULES = {"sys", "site"}
 
 
 class ImportGraph:
@@ -165,7 +167,11 @@ class ImportGraph:
             string or sequence of strings, the name in its source bytes, in
             an identifier as Python normalises it or in a string constant
             anywhere else in it too, or that names `__getattr__` other than
-            as a method a class body defines, is added to `unparsed`, and so
+            as a method a class body defines, or that may change where
+            Python imports from, naming `sys.path`, `meta_path`,
+            `path_hooks`, `path_importer_cache`, `addsitedir` or
+            `PYTHONPATH`, importing from `sys` or `site` or either under
+            another name, is added to `unparsed`, and so
             is a repository file it cannot read, such as the submodule an
             import reaches into, which counts by its gitlink, and, when the
             repository
@@ -176,18 +182,20 @@ class ImportGraph:
         if PurePosixPath(path).suffix in BINARY_SUFFIXES:
             self.unparsed.add(path)
             return set()
-        if (path, extra) in self._direct:
-            return self._direct[path, extra]
-        deps: set[str] = set()
+        if (path, extra) not in self._direct:
+            self._direct[path, extra] = self._scan(path, extra)
+        return self._direct[path, extra]
+
+    def _scan(self, path: str, extra: tuple[PurePosixPath, ...]) -> set[str]:
         tree, source = self._parse(path)
-        for node in ast.walk(tree) if tree else ():
-            deps |= self._node(path, extra, node)
-        plugins = _plugins(tree, source) if tree else []
-        if plugins is None:
+        if tree is None:
+            return set()
+        deps = set().union(*(self._node(path, extra, node) for node in ast.walk(tree)))
+        plugins = _plugins(tree, source)
+        if plugins is None or _changes_import_path(tree, source):
             self.unparsed.add(path)
         deps |= set().union(*(self._resolve(self._bases(path, extra, 0), name, []) for name in plugins or []))
         deps.discard(path)
-        self._direct[path, extra] = deps
         return deps
 
     def _parse(self, path: str) -> tuple[ast.Module | None, bytes]:
@@ -249,6 +257,19 @@ class ImportGraph:
                     stack.append(dep)
         seen.discard(path)
         return seen
+
+
+def _changes_import_path(tree: ast.Module, source: bytes) -> bool:
+    if any(name in source for name in IMPORT_PATH_NAMES):
+        return True
+    imports = (node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)))
+    return any(_aliases_path_module(node) for node in imports)
+
+
+def _aliases_path_module(node: ast.Import | ast.ImportFrom) -> bool:
+    if isinstance(node, ast.ImportFrom):
+        return node.module in PATH_MODULES
+    return any(alias.name in PATH_MODULES and alias.asname for alias in node.names)
 
 
 def _fold(directory: str) -> str:

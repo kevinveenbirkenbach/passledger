@@ -23,6 +23,22 @@ def _z(output: str) -> list[str]:
     return [item for item in output.split("\0") if item]
 
 
+def ignored(root: Path, path: str) -> bool:
+    """
+    Args:
+        root: the repository root.
+        path: a repository-relative path.
+
+    Returns:
+        Whether git ignores it; a tracked path never counts as ignored.
+    """
+    try:
+        _git(root, "check-ignore", "-q", "--", path)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
 def toplevel(start: Path) -> Path:
     return Path(_git(start, "rev-parse", "--show-toplevel").strip())
 

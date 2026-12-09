@@ -8,7 +8,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from passledger.gitfs import ignored
+
 LEDGER_ENV = "PASSLEDGER_DB"
+CONFIG_FILE = "pyproject.toml"
 
 
 class _NameFormatter(string.Formatter):
@@ -88,7 +91,7 @@ def _strings(table: dict, key: str) -> tuple[str, ...]:
 
 
 def _table(root: Path) -> dict:
-    pyproject = root / "pyproject.toml"
+    pyproject = root / CONFIG_FILE
     if not pyproject.is_file():
         return {}
     try:
@@ -124,10 +127,13 @@ def _rules(table: dict, kind: str, pattern_key: str, templates_key: str) -> tupl
 
 
 def _ledger(table: dict, root: Path) -> Path:
-    configured = os.environ.get(LEDGER_ENV) or table.get("ledger")
-    if configured:
-        path = Path(configured)
-        return path if path.is_absolute() else root / path
+    if os.environ.get(LEDGER_ENV):
+        return root / os.environ[LEDGER_ENV]
+    if configured := _text(table, "ledger"):
+        path = root / configured
+        if inside(root, path) and not ignored(root, path.resolve().relative_to(root.resolve()).as_posix()):
+            raise ConfigError("[tool.passledger] ledger inside the repository must be a path git ignores")
+        return path
     cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(cache) / "passledger" / "ledger.sqlite3"
 
@@ -167,6 +173,13 @@ def inside(root: Path, path: Path) -> bool:
     return path.resolve().is_relative_to(root.resolve())
 
 
+def _python_roots(table: dict, root: Path) -> tuple[str, ...]:
+    roots = _strings(table, "python-roots")
+    if any(Path(entry).is_absolute() or not inside(root, root / entry) for entry in roots):
+        raise ConfigError("[tool.passledger] python-roots must be repository-relative directories inside the repository")
+    return roots
+
+
 def _baseline(table: dict, root: Path) -> Path | None:
     baseline = _text(table, "baseline")
     if not baseline:
@@ -193,7 +206,7 @@ def load(root: Path) -> Config:
         defaults=_rules(table, "default", "test", "inputs"),
         global_inputs=_strings(table, "global"),
         salt_env=_strings(table, "salt-env"),
-        python_roots=_strings(table, "python-roots") or (".",),  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
+        python_roots=_python_roots(table, root) or (".",),  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
         base=_base(table),
         base_proof=_text(table, "base-proof"),
         exempt=_exempt(table),

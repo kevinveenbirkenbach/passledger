@@ -73,6 +73,11 @@ FILES = {
     "linkedcache/mod.py": "",
     "pyc/linkedcache/mod.cpython-312.pyc": "\x00pyc",
     "uses_sub.py": "from sub.lib.core import parse\n",
+    "pathed_insert.py": "import sys\nsys.path.insert(0, 'scripts')\n",
+    "pathed_alias.py": "import sys as s\n",
+    "pathed_from.py": "from sys import path\n",
+    "pathed_site.py": "import site\nsite.addsitedir('scripts')\n",
+    "unpathed.py": "import sys\nprint(sys.argv)\n",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -226,6 +231,16 @@ class ImportGraphTest(unittest.TestCase):
             with self.subTest(path):
                 self.graph.closure(path, path)
                 self.assertIn(path, self.graph.unparsed)
+
+    def test_file_that_may_change_the_import_path_is_unparsed(self):
+        for path in ("pathed_insert.py", "pathed_alias.py", "pathed_from.py", "pathed_site.py"):
+            with self.subTest(path):
+                self.graph.closure(path, path)
+                self.assertIn(path, self.graph.unparsed)
+
+    def test_plain_sys_import_stays_parsed(self):
+        self.graph.closure("unpathed.py", "unpathed.py")
+        self.assertEqual(self.graph.unparsed, set())
 
     def test_getattr_method_of_a_class_stays_parsed(self):
         self.graph.closure("method_getattr.py", "method_getattr.py")

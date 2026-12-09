@@ -19,7 +19,7 @@ from passledger.lint import covers_findings, mirror_findings
 from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-UNSAFE = re.compile(r"(?:^|/)-|^@|[\s\x00-\x1f\x7f-\x9f*?\[]")
+UNSAFE = re.compile(r"(?:^|/)-|^@|[\s\x00-\x1f\x7f-\x9f\ud800-\udfff*?\[]")
 
 
 def _age(value: str) -> float:

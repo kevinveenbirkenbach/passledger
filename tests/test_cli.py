@@ -407,6 +407,32 @@ class BaseProofTest(unittest.TestCase):
         (repo.root / "conftest.py").unlink()
         self.assertEqual(repo.select(), ALL)
 
+    def test_changed_configuration_is_not_proven_by_the_base(self):
+        repo = self.repo_with_proof("true")
+        repo.write({"pyproject.toml": proof_config("true").replace('global = ["conftest.py"]', "global = []")})
+        self.assertEqual(repo.select(), ALL)
+
+    def test_ledger_inside_the_repository_that_git_does_not_ignore_exits_2(self):
+        repo = Repo(FILES, CONFIG.replace(".ledger/ledger.sqlite3", "ledger.sqlite3"))
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("must be a path git ignores", err)
+
+    def test_absolute_python_root_exits_2(self):
+        repo = Repo(FILES, CONFIG.replace('python-roots = ["."]', 'python-roots = ["/src"]'))
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("python-roots must be repository-relative", err)
+
+    def test_input_whose_name_is_no_utf8_is_hashed(self):
+        repo = Repo(FILES, CONFIG.replace('global = ["conftest.py"]', 'global = ["conftest.py", "data/**"]'))
+        self.addCleanup(repo.close)
+        (repo.root / "data" / os.fsdecode(b"caf\xe9.txt")).write_text("one", encoding="utf-8")
+        repo.commit("latin-1 name")
+        self.assertEqual(repo.select(), ALL)
+
     def test_base_that_looks_like_an_option_exits_2(self):
         config = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "--all"\n', 1)
         repo = Repo(FILES, config)
