@@ -154,6 +154,13 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"lib/conftest.py": "import os\n"})
         self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
 
+    def test_import_resolves_beside_a_sibling_conftest(self):
+        self.repo.write({"lib/conftest.py": "", "lib/helpers.py": "X = 1\n", "tests/test_sess.py": "import helpers\n"})
+        self.repo.commit("import beside a sibling conftest")
+        self.pass_all()
+        self.repo.write({"lib/helpers.py": "X = 2\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_sess.py"])
+
     def test_sibling_conftest_import_resolves_from_the_test_sys_path(self):
         self.repo.write({"tests/helpers.py": "X = 1\n", "lib/conftest.py": "import helpers\n"})
         self.repo.commit("sibling conftest import")

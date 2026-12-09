@@ -20,6 +20,13 @@ class ImportGraph:
         self.python_roots = python_roots
         self.unparsed: set[str] = set()
         self._direct: dict[tuple[str, tuple[PurePosixPath, ...]], set[str]] = {}
+        self.stored_conftests = {path for path in tree.blobs if PurePosixPath(path).name == "conftest.py"}
+        self._session_bases: list[PurePosixPath] | None = None
+
+    def _session(self) -> list[PurePosixPath]:
+        if self._session_bases is None:
+            self._session_bases = [base for conftest in sorted(self.stored_conftests) for base in self._basedirs(conftest)]
+        return self._session_bases
 
     def _module_files(self, base: PurePosixPath, parts: list[str]) -> set[str]:
         found = set()
@@ -71,6 +78,7 @@ class ImportGraph:
             *(PurePosixPath(root) for root in self.python_roots),
             *self._basedirs(path),
             *(base for conftest in self.conftests(path) for base in self._basedirs(conftest)),
+            *self._session(),
         ]
 
     def _bases(self, path: str, extra: tuple[PurePosixPath, ...], level: int) -> list[PurePosixPath]:
@@ -107,7 +115,8 @@ class ImportGraph:
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
             without an `__init__.py` or whose name is no Python identifier,
-            of the file and of every `conftest.py` above it, and from every
+            of the file, of every `conftest.py` above it and of every one the
+            tree stores, as pytest imports those into the session, and from every
             directory on the way whose `__init__.py` is a link reaching no
             repository file, since Python may or may not take it for a
             package; a star import of a package takes every direct

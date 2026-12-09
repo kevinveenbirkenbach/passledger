@@ -4,7 +4,6 @@ import hashlib
 import os
 import secrets
 from collections import defaultdict
-from pathlib import PurePosixPath
 from typing import NamedTuple
 
 from passledger import __version__
@@ -35,8 +34,6 @@ class Inputs:
         self.graph = ImportGraph(config.root, tree, config.python_roots)
         self._matches: dict[tuple[str, ...], tuple[str, ...]] = {}
         self._needs: dict[str, Needs] = {}
-        self.conftests = {path for path in self.files if PurePosixPath(path).name == "conftest.py"}
-
     def _mirror_sources(self) -> dict[str, list[str]]:
         sources: dict[str, list[str]] = defaultdict(list)
         for path in sorted(self.files):
@@ -84,7 +81,7 @@ class Inputs:
         if test not in self._needs:
             own = {test, *self.sources[test]}
             if test.endswith(".py"):
-                roots = {test, *self.graph.conftests(test), *self.conftests}
+                roots = {test, *self.graph.conftests(test), *self.graph.stored_conftests}
                 own |= roots.union(*(self.graph.closure(root, test) for root in roots))
             parsed = not own & self.graph.unparsed
             self._needs[test] = Needs(self._patterns(test), tuple(sorted(self.tree.inputs(own))), parsed)
