@@ -144,6 +144,16 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"support/db.py": "OK = 2\n"})
         self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
 
+    def test_change_a_sibling_conftest_selects_every_python_test(self):
+        self.repo.write({"support/__init__.py": "", "support/db.py": "OK = 1\n", "lib/conftest.py": "import support.db\n"})
+        self.repo.commit("sibling conftest")
+        self.pass_all()
+        self.repo.write({"support/db.py": "OK = 2\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
+        self.pass_all()
+        self.repo.write({"lib/conftest.py": "import os\n"})
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
+
     def test_tracked_file_replaced_by_a_directory_selects_its_test(self):
         self.pass_all()
         (self.repo.root / "data/a.yml").unlink()
