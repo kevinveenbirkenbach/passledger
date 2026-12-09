@@ -131,11 +131,15 @@ def _ledger(table: dict, root: Path) -> Path:
         return root / os.environ[LEDGER_ENV]
     if configured := _text(table, "ledger"):
         path = root / configured
-        if inside(root, path) and not ignored(root, path.resolve().relative_to(root.resolve()).as_posix()):
-            raise ConfigError("[tool.passledger] ledger inside the repository must be a path git ignores")
+        if inside(root, path) and not _ignored_ledger(root, path.resolve().relative_to(root.resolve()).as_posix()):
+            raise ConfigError("[tool.passledger] ledger inside the repository must be a path git ignores, with its -wal, -shm and -journal files")
         return path
     cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(cache) / "passledger" / "ledger.sqlite3"
+
+
+def _ignored_ledger(root: Path, relative: str) -> bool:
+    return all(ignored(root, relative + suffix) for suffix in ("", "-wal", "-shm", "-journal"))
 
 
 def _exempt(table: dict) -> re.Pattern[str] | None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -19,7 +20,7 @@ from passledger.lint import covers_findings, mirror_findings
 from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-UNSAFE = re.compile(r"(?:^|/)-|^@|[\s\x00-\x1f\x7f-\x9f\ud800-\udfff*?\[]")
+UNSAFE = re.compile(r"(?:^|/)-|^@|[\s\x00-\x1f\x7f-\x9f\ud800-\udfff*?\[()]")
 
 
 def _age(value: str) -> float:
@@ -173,6 +174,9 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="surrogateescape")
     try:
         config = load(toplevel(args.directory))
         return args.handler(config, args)

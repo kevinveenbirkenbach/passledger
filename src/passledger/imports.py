@@ -6,8 +6,10 @@ from pathlib import Path, PurePosixPath
 from passledger.gitfs import Tree
 
 BINARY_SUFFIXES = {".so", ".pyd", ".pyc"}
-IMPORT_PATH_NAMES = (b"sys.path", b"meta_path", b"path_hooks", b"path_importer_cache", b"addsitedir", b"PYTHONPATH")
+IMPORT_PATH_NAMES = ("meta_path", "path_hooks", "path_importer_cache", "addsitedir", "PYTHONPATH", "__path__")
 PATH_MODULES = {"sys", "site"}
+PATH_ATTRIBUTES = {"path", "__dict__"}
+INTROSPECTION = {"getattr", "setattr", "delattr", "vars"}
 
 
 class ImportGraph:
@@ -168,10 +170,13 @@ class ImportGraph:
             an identifier as Python normalises it or in a string constant
             anywhere else in it too, or that names `__getattr__` other than
             as a method a class body defines, or that may change where
-            Python imports from, naming `sys.path`, `meta_path`,
-            `path_hooks`, `path_importer_cache`, `addsitedir` or
-            `PYTHONPATH`, importing from `sys` or `site` or either under
-            another name, is added to `unparsed`, and so
+            Python imports from, naming `meta_path`, `path_hooks`,
+            `path_importer_cache`, `addsitedir`, `PYTHONPATH` or `__path__`
+            in an identifier or a string constant, reaching `path` or
+            `__dict__` of `sys` or `site`, passing either to `getattr`,
+            `setattr`, `delattr` or `vars`, importing from either or
+            importing either from another module or under another name, is
+            added to `unparsed`, and so
             is a repository file it cannot read, such as the submodule an
             import reaches into, which counts by its gitlink, and, when the
             repository
@@ -192,7 +197,7 @@ class ImportGraph:
             return set()
         deps = set().union(*(self._node(path, extra, node) for node in ast.walk(tree)))
         plugins = _plugins(tree, source)
-        if plugins is None or _changes_import_path(tree, source):
+        if plugins is None or _changes_import_path(tree):
             self.unparsed.add(path)
         deps |= set().union(*(self._resolve(self._bases(path, extra, 0), name, []) for name in plugins or []))
         deps.discard(path)
@@ -259,17 +264,34 @@ class ImportGraph:
         return seen
 
 
-def _changes_import_path(tree: ast.Module, source: bytes) -> bool:
-    if any(name in source for name in IMPORT_PATH_NAMES):
+def _changes_import_path(tree: ast.Module) -> bool:
+    if any(_mentions(tree, name) for name in IMPORT_PATH_NAMES):
         return True
-    imports = (node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)))
-    return any(_aliases_path_module(node) for node in imports)
+    return any(_reaches_path_module(node) for node in ast.walk(tree))
 
 
-def _aliases_path_module(node: ast.Import | ast.ImportFrom) -> bool:
+def _reaches_path_module(node: ast.AST) -> bool:
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return _imports_path_module(node)
+    if isinstance(node, ast.Attribute):
+        return node.attr in PATH_ATTRIBUTES and _is_path_module(node.value)
+    return _introspects_path_module(node)
+
+
+def _imports_path_module(node: ast.Import | ast.ImportFrom) -> bool:
     if isinstance(node, ast.ImportFrom):
-        return node.module in PATH_MODULES
+        return node.module in PATH_MODULES or any(alias.name in PATH_MODULES for alias in node.names)
     return any(alias.name in PATH_MODULES and alias.asname for alias in node.names)
+
+
+def _introspects_path_module(node: ast.AST) -> bool:
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+        return False
+    return node.func.id in INTROSPECTION and any(_is_path_module(arg) for arg in node.args)
+
+
+def _is_path_module(node: ast.AST) -> bool:
+    return isinstance(node, ast.Name) and node.id in PATH_MODULES
 
 
 def _fold(directory: str) -> str:

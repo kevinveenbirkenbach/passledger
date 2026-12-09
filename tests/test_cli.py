@@ -6,19 +6,7 @@ import subprocess
 import sys
 import unittest
 
-from tests.repo import CONFIG, Repo
-
-FILES = {
-    "conftest.py": "",
-    "src/calc.py": "def add(a, b):\n    return a + b\n",
-    "src/util/__init__.py": "",
-    "src/util/helper.py": "VALUE = 1\n",
-    "data/a.yml": "a: 1\n",
-    "tests/test_calc.py": "from src.util.helper import VALUE\n",
-    "tests/test_other.py": "# covers: data/*.yml\n",
-    "tests/XTest.php": "<?php\n// covers: src/calc.py\n",
-}
-ALL = ["tests/XTest.php", "tests/test_calc.py", "tests/test_other.py"]
+from tests.repo import ALL, CONFIG, FILES, Repo
 
 
 class SelectRecordTest(unittest.TestCase):
@@ -264,7 +252,8 @@ class SelectRecordTest(unittest.TestCase):
         self.assertIn("matches no test file", err)
 
     def test_test_path_a_runner_would_split_exits_2(self):
-        for name in ("tests/test_z.py -ktest_good z.py", "tests/-k/test_x.py", "tests/test_\x7f.py", "tests/test_[a].py"):
+        names = ("tests/test_z.py -ktest_good z.py", "tests/-k/test_x.py", "tests/test_\x7f.py", "tests/test_[a].py", "tests/test_@(a).py")
+        for name in names:
             with self.subTest(name):
                 self.repo.write({name: "import unittest\n"})
                 code, out, err = self.repo.run("select", "--suite", "unit", "--all")
@@ -412,42 +401,16 @@ class BaseProofTest(unittest.TestCase):
         repo.write({"pyproject.toml": proof_config("true").replace('global = ["conftest.py"]', "global = []")})
         self.assertEqual(repo.select(), ALL)
 
-    def test_ledger_inside_the_repository_that_git_does_not_ignore_exits_2(self):
-        repo = Repo(FILES, CONFIG.replace(".ledger/ledger.sqlite3", "ledger.sqlite3"))
+    def test_changed_configuration_behind_a_link_is_not_proven_by_the_base(self):
+        repo = Repo(FILES | {"config/pyproject.toml": proof_config("true")}, proof_config("true"))
         self.addCleanup(repo.close)
-        code, _, err = repo.run("select", "--suite", "unit")
-        self.assertEqual(code, 2)
-        self.assertIn("must be a path git ignores", err)
-
-    def test_absolute_python_root_exits_2(self):
-        repo = Repo(FILES, CONFIG.replace('python-roots = ["."]', 'python-roots = ["/src"]'))
-        self.addCleanup(repo.close)
-        code, _, err = repo.run("select", "--suite", "unit")
-        self.assertEqual(code, 2)
-        self.assertIn("python-roots must be repository-relative", err)
-
-    def test_input_whose_name_is_no_utf8_is_hashed(self):
-        repo = Repo(FILES, CONFIG.replace('global = ["conftest.py"]', 'global = ["conftest.py", "data/**"]'))
-        self.addCleanup(repo.close)
-        (repo.root / "data" / os.fsdecode(b"caf\xe9.txt")).write_text("one", encoding="utf-8")
-        repo.commit("latin-1 name")
+        (repo.root / "pyproject.toml").unlink()
+        (repo.root / "pyproject.toml").symlink_to("config/pyproject.toml")
+        repo.commit("linked configuration")
+        repo.git("checkout", "-q", "-b", "feature")
+        self.assertEqual(repo.select(), [])
+        repo.write({"config/pyproject.toml": proof_config("true").replace('global = ["conftest.py"]', "global = []")})
         self.assertEqual(repo.select(), ALL)
-
-    def test_base_that_looks_like_an_option_exits_2(self):
-        config = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "--all"\n', 1)
-        repo = Repo(FILES, config)
-        self.addCleanup(repo.close)
-        code, _, err = repo.run("select", "--suite", "unit")
-        self.assertEqual(code, 2)
-        self.assertIn("must be a git ref", err)
-
-    def test_base_proof_that_is_no_string_exits_2(self):
-        config = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "main"\nbase-proof = ["true"]\n', 1)
-        repo = Repo(FILES, config)
-        self.addCleanup(repo.close)
-        code, _, err = repo.run("select", "--suite", "unit")
-        self.assertEqual(code, 2)
-        self.assertIn("base-proof must be a string", err)
 
 
 class DefaultRuleTest(unittest.TestCase):

@@ -35,6 +35,18 @@ source = '^src/(?P<dir>(?:.*/)?)(?P<stem>[^/]+)\\.py$'
 test = "tests/{dir}test_{stem}.py"
 """
 
+FILES = {
+    "conftest.py": "",
+    "src/calc.py": "def add(a, b):\n    return a + b\n",
+    "src/util/__init__.py": "",
+    "src/util/helper.py": "VALUE = 1\n",
+    "data/a.yml": "a: 1\n",
+    "tests/test_calc.py": "from src.util.helper import VALUE\n",
+    "tests/test_other.py": "# covers: data/*.yml\n",
+    "tests/XTest.php": "<?php\n// covers: src/calc.py\n",
+}
+ALL = ["tests/XTest.php", "tests/test_calc.py", "tests/test_other.py"]
+
 
 class Repo:
     """

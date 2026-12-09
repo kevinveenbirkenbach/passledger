@@ -70,8 +70,10 @@ class Inputs:
         Returns:
             What decides the test's outcome besides the global inputs: its
             `covers:` values, or those of the first matching default rule when
-            it declares none, and its own paths: the test, its mirrored sources
-            and, for a Python test, every `conftest.py` above it and every
+            it declares none, and its own paths: the test, the
+            `pyproject.toml` the configuration comes from, through its links
+            too, since the working tree's configuration also decides the base
+            fingerprint, its mirrored sources and, for a Python test, every `conftest.py` above it and every
             other one the tree stores, since pytest loads those of every
             collected directory into one session whose hooks reach every test,
             and the import closure of the test and those, resolved from the
@@ -84,7 +86,7 @@ class Inputs:
             own imports passledger cannot see.
         """
         if test not in self._needs:
-            own = {test, *self.sources[test]}
+            own = {test, CONFIG_FILE, *self.sources[test]}
             if test.endswith(".py"):
                 roots = {test, *self.graph.conftests(test), *self.graph.stored_conftests}
                 own |= roots.union(*(self.graph.closure(root, test) for root in roots))
@@ -131,16 +133,13 @@ class Fingerprinter:
             test: a repository-relative test file.
 
         Returns:
-            The hex sha256 fingerprint over the salt, the `pyproject.toml`
-            the configuration comes from, since the working tree's
-            configuration also decides the base fingerprint, the global inputs, the
+            The hex sha256 fingerprint over the salt, the global inputs, the
             test's patterns and its own paths; a pattern group is hashed once
             per tree, however many tests share it. A test whose import closure
             is not fully parsed gets a random fingerprint, so it always runs.
         """
         needs = self.inputs.of(test)
         sha = hashlib.sha256(_bytes(f"{self._salt}\0{test}\n"))
-        self._update(sha, (CONFIG_FILE,))
         sha.update(f"global {self._group(self.inputs.config.global_inputs)}\n".encode())
         sha.update(f"covers {self._group(needs.patterns)}\n".encode())
         self._update(sha, needs.own)

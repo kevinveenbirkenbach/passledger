@@ -77,6 +77,11 @@ FILES = {
     "pathed_alias.py": "import sys as s\n",
     "pathed_from.py": "from sys import path\n",
     "pathed_site.py": "import site\nsite.addsitedir('scripts')\n",
+    "pathed_space.py": "import sys\nsys .path.insert(0, 'scripts')\n",
+    "pathed_nfkc.py": "import sys\nsys.\U0001d429ath.insert(0, 'scripts')\n",
+    "pathed_getattr.py": "import sys\ngetattr(sys, 'pa' + 'th').insert(0, 'scripts')\n",
+    "pathed_other.py": "from os import sys\n",
+    "pathed_package.py": "__path__.append('extras')\n",
     "unpathed.py": "import sys\nprint(sys.argv)\n",
 }
 LINKS = {
@@ -233,7 +238,8 @@ class ImportGraphTest(unittest.TestCase):
                 self.assertIn(path, self.graph.unparsed)
 
     def test_file_that_may_change_the_import_path_is_unparsed(self):
-        for path in ("pathed_insert.py", "pathed_alias.py", "pathed_from.py", "pathed_site.py"):
+        pathed = ("insert", "alias", "from", "site", "space", "nfkc", "getattr", "other", "package")
+        for path in (f"pathed_{name}.py" for name in pathed):
             with self.subTest(path):
                 self.graph.closure(path, path)
                 self.assertIn(path, self.graph.unparsed)
