@@ -128,6 +128,15 @@ class JunitTest(unittest.TestCase):
         result = self.fold(xml)["tests/test_a.py"]
         self.assertEqual((result.passed, result.failed), (True, False))
 
+    def test_an_inherited_skip_filed_under_its_base_file_takes_the_child_pass(self):
+        xml = (
+            '<testsuite file="tests/test_a.py">'
+            '<testcase classname="Tests.A" name="own" file="tests/test_a.py" time="1"/>'
+            '<testcase classname="Tests.A" name="inherited" file="tests/base.py"><skipped/></testcase></testsuite>'
+        )
+        result = self.fold(xml)["tests/test_a.py"]
+        self.assertEqual((result.passed, result.failed), (False, False))
+
     def test_an_absolute_file_through_an_alias_of_the_root_is_placed(self):
         with tempfile.TemporaryDirectory() as tmp:
             real = Path(tmp, "real")
@@ -140,6 +149,14 @@ class JunitTest(unittest.TestCase):
             )
             by_file = results([report], ["tests/XTest.php"], real)
         self.assertTrue(by_file["tests/XTest.php"].passed)
+
+    def test_setup_and_teardown_errors_of_one_case_fail_only_its_file(self):
+        xml = (
+            '<testsuite errors="2"><testcase classname="tests.test_a" name="t"><error/><error/></testcase>'
+            '<testcase classname="tests.test_b" name="t"/></testsuite>'
+        )
+        by_file = self.fold(xml)
+        self.assertEqual((by_file["tests/test_a.py"].failed, by_file["tests/test_b.py"].passed), (True, True))
 
     def test_unreadable_times_add_no_duration(self):
         for value in ("nan", "inf", "-3", "soon"):

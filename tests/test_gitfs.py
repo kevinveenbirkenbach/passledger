@@ -24,7 +24,7 @@ FILES = ["util/mod.py", "real/impl.py", "deep/er/keep.txt", "deep/impl.py", "imp
 
 class TreeTest(unittest.TestCase):
     def setUp(self):
-        self.tree = Tree(dict.fromkeys(FILES, "blob"), LINKS, Path("/srv/repo"))
+        self.tree = Tree(dict.fromkeys(FILES, "blob"), LINKS, Path("/srv/repo"), True)
 
     def test_resolve_follows_links_component_by_component(self):
         cases = {
@@ -48,7 +48,7 @@ class TreeTest(unittest.TestCase):
             repo = Path(tmp, "repo")
             repo.mkdir()
             Path(tmp, "alias").symlink_to(repo)
-            tree = Tree(dict.fromkeys(["src/real.py", "helpers.py"], "blob"), {"helpers.py": f"{tmp}/alias/src/real.py"}, repo)
+            tree = Tree(dict.fromkeys(["src/real.py", "helpers.py"], "blob"), {"helpers.py": f"{tmp}/alias/src/real.py"}, repo, True)
             self.assertEqual(tree.resolve("helpers.py"), ("src/real.py", ("helpers.py",)))
 
     def test_coming_back_in_follows_the_tree_links_not_the_disk(self):
@@ -58,7 +58,7 @@ class TreeTest(unittest.TestCase):
             (repo / "lib").symlink_to("v2")
             Path(tmp, "alias").symlink_to(repo)
             links = {"lib": "v1", "helpers.py": f"{tmp}/alias/lib/x.py"}
-            tree = Tree(dict.fromkeys(["v1/x.py", "v2/x.py", *links], "blob"), links, repo)
+            tree = Tree(dict.fromkeys(["v1/x.py", "v2/x.py", *links], "blob"), links, repo, True)
             self.assertEqual(tree.resolve("helpers.py"), ("v1/x.py", ("helpers.py", "lib")))
 
     def test_dot_dot_outside_after_no_directory_stops(self):
@@ -69,21 +69,23 @@ class TreeTest(unittest.TestCase):
             for target in ("missing", "file"):
                 with self.subTest(target):
                     links = {"helpers.py": f"{tmp}/{target}/../repo/src/real.py"}
-                    tree = Tree(dict.fromkeys(["src/real.py", "helpers.py"], "blob"), links, repo)
+                    tree = Tree(dict.fromkeys(["src/real.py", "helpers.py"], "blob"), links, repo, True)
                     self.assertIsNone(tree.resolve("helpers.py")[0])
 
     def test_dot_dot_after_a_directory_without_tree_files_goes_on(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "build").mkdir()
             links = {"data": "build/../fixtures"}
-            tree = Tree(dict.fromkeys(["fixtures/x.json", *links], "blob"), links, Path(tmp))
-            self.assertEqual(tree.inputs({"data"}), {"data", "fixtures/x.json"})
+            for disk, expected in ((True, {"data", "fixtures/x.json"}), (False, {"data"})):
+                with self.subTest(disk=disk):
+                    tree = Tree(dict.fromkeys(["fixtures/x.json", *links], "blob"), links, Path(tmp), disk)
+                    self.assertEqual(tree.inputs({"data"}), expected)
 
     def test_a_link_loop_outside_the_tree_stops(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "one").symlink_to(Path(tmp, "two"))
             Path(tmp, "two").symlink_to(Path(tmp, "one"))
-            tree = Tree({"helpers.py": "blob"}, {"helpers.py": f"{tmp}/one/x.py"}, Path(tmp, "repo"))
+            tree = Tree({"helpers.py": "blob"}, {"helpers.py": f"{tmp}/one/x.py"}, Path(tmp, "repo"), True)
             self.assertIsNone(tree.resolve("helpers.py")[0])
 
     def test_inputs_hold_the_links_passed_and_the_file_reached(self):
@@ -98,6 +100,17 @@ class TreeTest(unittest.TestCase):
 
 
 class WorktreeBlobsTest(unittest.TestCase):
+    def test_a_submodule_counts_by_its_checked_out_commit(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        sub = Repo({"s.txt": "one\n"}, CONFIG)
+        self.addCleanup(sub.close)
+        first = sub.git("rev-parse", "HEAD")
+        sub.write({"s.txt": "two\n"})
+        second = sub.commit("two")
+        repo.git("clone", "-q", str(sub.root), "sub")
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{first},sub")
+        self.assertEqual(worktree_blobs(repo.root)["sub"], f"160000:{second}")
     def test_names_git_would_unquote_hash_their_own_content(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)
         self.addCleanup(repo.close)

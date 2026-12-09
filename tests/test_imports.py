@@ -74,7 +74,7 @@ class ImportGraphTest(unittest.TestCase):
         for path, text in FILES.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text, encoding="utf-8")
-        self.graph = ImportGraph(self.root, Tree(dict.fromkeys([*FILES, *LINKS], "blob"), LINKS, self.root), (".",))
+        self.graph = ImportGraph(self.root, Tree(dict.fromkeys([*FILES, *LINKS], "blob"), LINKS, self.root, True), (".",))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -165,7 +165,7 @@ class ImportGraphTest(unittest.TestCase):
 
     def test_root_package_leaves_every_file_unparsed(self):
         files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")
-        graph = ImportGraph(self.root, Tree(files, {}, self.root), (".",))
+        graph = ImportGraph(self.root, Tree(files, {}, self.root, True), (".",))
         graph.closure("plugged.py", "plugged.py")
         self.assertIn("plugged.py", graph.unparsed)
 

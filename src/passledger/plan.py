@@ -61,12 +61,12 @@ def current(config: Config, suite: str, scope: list[str]) -> dict[str, str]:
         The working tree's fingerprint of every candidate test.
     """
     tracked = worktree_blobs(config.root)
-    fingerprinter = _fingerprinter(config, suite, tracked, worktree_links(config.root, tracked))
+    fingerprinter = _fingerprinter(config, suite, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
     return {test: fingerprinter.of(test) for test in candidates(config, suite, set(tracked), scope)}
 
 
-def _fingerprinter(config: Config, suite: str, blobs: dict[str, str], links: dict[str, str]) -> Fingerprinter:
-    return Fingerprinter(Inputs(config, Tree(blobs, links, config.root)), blobs, config.salt_env, suite)
+def _fingerprinter(config: Config, suite: str, tree: Tree) -> Fingerprinter:
+    return Fingerprinter(Inputs(config, tree), tree.blobs, config.salt_env, suite)
 
 
 def _proves(config: Config, suite: str, sha: str) -> bool:
@@ -89,7 +89,7 @@ def _base(config: Config, suite: str) -> Fingerprinter | None:
     sha = rev(config.root, config.base) if config.base else None
     if not sha or not config.base_proof or not _proves(config, suite, sha):
         return None
-    return _fingerprinter(config, suite, commit_blobs(config.root, sha), commit_links(config.root, sha))
+    return _fingerprinter(config, suite, Tree(commit_blobs(config.root, sha), commit_links(config.root, sha), config.root, False))
 
 
 def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: bool) -> Selection:

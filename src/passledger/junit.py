@@ -84,8 +84,11 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         its base file shares the child's classname, and a failed or errored
         one also marks those files failed. A passing case without `file`
         whose `classname` fits several known files counts for none of them,
-        and a skipped case no known file owns, such as a module-level skip,
-        counts for nothing. A failure no known file owns, on a test suite itself, in its failure counters (negative
+        and a skipped case no single known file owns, such as an inherited
+        test filed under its base file, takes the pass from every known
+        file its `file` attributes or `classname` name; one that names none,
+        such as a module-level skip, counts for nothing. A failure no known
+        file owns, on a test suite itself, in its failure counters (negative
         counters count as zero), on a case placed outside `known` or on a
         case whose `file`, enclosing suite `file` and `classname` name
         different files, as for an inherited test, or whose `classname` fits
@@ -127,15 +130,25 @@ def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str
     for case in tree.iter("testcase"):
         outcome = _outcome(case)
         owner, split = _place(case, parents, known, root)
-        orphan_failure = orphan_failure or (outcome == "failed" and (split or owner not in planned))
+        stray = split or owner not in planned
+        orphan_failure |= stray and outcome == "failed"
         if owner in planned:
             placed.append((owner, case, outcome))
-            result = by_file.setdefault(owner, FileResult())
-            result.cases += 1
-            result.duration += _duration(case)
-            result.passed = result.passed and outcome == "passed"
-            result.failed = result.failed or outcome == "failed"
+            _tally(by_file.setdefault(owner, FileResult()), case, outcome)
+        for other in _named_by(case, parents, known, root) if stray and outcome == "skipped" else ():
+            by_file.setdefault(other, FileResult()).passed = False
     return by_file, placed, orphan_failure
+
+
+def _tally(result: FileResult, case: ET.Element, outcome: str) -> None:
+    result.cases += 1
+    result.duration += _duration(case)
+    result.passed = result.passed and outcome == "passed"
+    result.failed = result.failed or outcome == "failed"
+
+
+def _named_by(case: ET.Element, parents: dict[ET.Element, ET.Element], known: list[str], root: Path) -> set[str]:
+    return (set(_file_owners(case, parents, root)) | set(_class_owners(case, known))) & set(known)
 
 
 def _outcome(case: ET.Element) -> str:
@@ -160,7 +173,7 @@ def _failed_suite(suite: ET.Element) -> bool:
     if any(child.tag in FAILED for child in suite):
         return True
     counted = sum(_count(suite.get(name)) for name in FAILED_COUNTERS)
-    failing = sum(1 for case in suite.iter("testcase") if any(child.tag in FAILED for child in case))
+    failing = sum(1 for case in suite.iter("testcase") for child in case if child.tag in FAILED)
     return counted > failing
 
 

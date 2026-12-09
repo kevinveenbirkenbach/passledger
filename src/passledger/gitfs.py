@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 REGULAR = "100644"
 EXECUTABLE = "100755"
 LINK = "120000"
+GITLINK = "160000"
 SYMLINK_DEPTH = 40
 HASH_BATCH = 500
 
@@ -39,13 +40,15 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         assume-unchanged, whose changes git does not report; a changed path
         that is neither a file nor a link on disk is dropped; a modified
         or untracked symbolic link is identified by the SHA-256 of the text
-        it points to.
+        it points to; a checked-out submodule counts by the commit its
+        HEAD names, whatever the index records.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
         meta, path = entry.split("\t", 1)
         mode, blob, _ = meta.split()
         blobs[path] = f"{mode}:{blob}"
+    heads = _submodule_heads(root, blobs)
     changed = sorted(
         set(_z(_git(root, "-c", "core.filemode=true", "ls-files", "-m", "-z")))
         | set(_z(_git(root, "ls-files", "-o", "--exclude-standard", "-z")))
@@ -54,7 +57,12 @@ def worktree_blobs(root: Path) -> dict[str, str]:
     found = _on_disk(root, changed)
     for path in {*_z(_git(root, "ls-files", "-d", "-z")), *(set(changed) - found.keys())}:
         blobs.pop(path, None)
-    return blobs | found
+    return blobs | found | heads
+
+
+def _submodule_heads(root: Path, blobs: dict[str, str]) -> dict[str, str]:
+    gitlinks = [path for path, entry in blobs.items() if entry.startswith(f"{GITLINK}:") and (root / path / ".git").exists()]
+    return {path: f"{GITLINK}:{_git(root / path, 'rev-parse', 'HEAD').strip()}" for path in gitlinks}
 
 
 def _flagged(root: Path) -> set[str]:
@@ -148,11 +156,14 @@ class Tree:
         links: path to link text of the symbolic links among them.
         root: the repository root on disk, where a path that an absolute link
             or a `..` above the root takes outside may come back into the tree.
+        disk: whether the tree is the working tree on disk, so a directory
+            on disk that holds no tree file still counts as a directory.
     """
 
     blobs: dict[str, str]
     links: dict[str, str]
     root: Path
+    disk: bool
     _dirs: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     _real: PurePosixPath = field(default_factory=PurePosixPath, init=False, repr=False)
 
@@ -179,7 +190,8 @@ class Tree:
             tree's own link texts count again. The path is None when it ends
             outside the repository, passes more than 40 links, outside ones
             included, or meets a `..` after a component that is no directory,
-            neither in the tree nor on disk, as the kernel stops there.
+            neither in the tree nor, for a tree on disk, on disk, as the
+            kernel stops there.
         """
         pending = _parts(path)
         done: list[str] = []
@@ -208,7 +220,7 @@ class Tree:
 
     def _is_dir(self, done: list[str], outside: list[str] | None) -> bool:
         if outside is None:
-            return "/".join(done) in self._dirs or os.path.isdir(self.root.joinpath(*done))
+            return "/".join(done) in self._dirs or (self.disk and os.path.isdir(self.root.joinpath(*done)))
         return os.path.isdir(PurePosixPath("/", *outside))
 
     def _rooted(self, link: str, done: list[str], outside: list[str] | None) -> tuple[list[str], list[str] | None]:
