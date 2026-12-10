@@ -111,6 +111,15 @@ class WorktreeBlobsTest(unittest.TestCase):
         repo.git("clone", "-q", str(sub.root), "sub")
         repo.git("update-index", "--add", "--cacheinfo", f"160000,{first},sub")
         self.assertEqual(worktree_blobs(repo.root)["sub"], f"160000:{second}")
+
+    def test_an_untracked_nested_repository_counts_by_its_commit(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        sub = Repo({"s.txt": "one\n"}, CONFIG)
+        self.addCleanup(sub.close)
+        repo.git("clone", "-q", str(sub.root), "vendor/lib")
+        self.assertEqual(worktree_blobs(repo.root)["vendor/lib"], f"160000:{sub.git('rev-parse', 'HEAD')}")
+
     def test_names_git_would_unquote_hash_their_own_content(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)
         self.addCleanup(repo.close)

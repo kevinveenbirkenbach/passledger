@@ -59,7 +59,9 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         that is neither a file nor a link on disk is dropped; a modified
         or untracked symbolic link is identified by the SHA-256 of the text
         it points to; a checked-out submodule counts by the commit its
-        HEAD names, whatever the index records.
+        HEAD names, whatever the index records, and so does a git
+        repository nested untracked in the working tree, which git lists
+        as one directory and never as its files.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
@@ -72,12 +74,15 @@ def worktree_blobs(root: Path) -> dict[str, str]:
     found = _on_disk(root, changed)
     for path in {*_z(_git(root, "ls-files", "-d", "-z")), *(set(changed) - found.keys())}:
         blobs.pop(path, None)
-    return blobs | found | heads
+    return blobs | found | heads | _heads(root, [path.rstrip("/") for path in untracked if path.endswith("/")])
 
 
 def _submodule_heads(root: Path, blobs: dict[str, str]) -> dict[str, str]:
-    gitlinks = [path for path, entry in blobs.items() if entry.startswith(f"{GITLINK}:") and (root / path / ".git").exists()]
-    return {path: f"{GITLINK}:{_git(root / path, 'rev-parse', 'HEAD').strip()}" for path in gitlinks}
+    return _heads(root, [path for path, entry in blobs.items() if entry.startswith(f"{GITLINK}:") and (root / path / ".git").exists()])
+
+
+def _heads(root: Path, repositories: list[str]) -> dict[str, str]:
+    return {path: f"{GITLINK}:{_git(root / path, 'rev-parse', 'HEAD').strip()}" for path in repositories}
 
 
 def _flagged(root: Path) -> set[str]:

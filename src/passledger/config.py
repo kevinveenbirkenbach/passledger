@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import string
 import tomllib
 from collections.abc import Mapping, Sequence
@@ -103,7 +104,7 @@ def _document(root: Path) -> dict:
 def _pytest_paths(document: dict) -> tuple[str, ...]:
     pytest = document.get("tool", {}).get("pytest", {})
     values = (pytest.get("pythonpath", []), pytest.get("ini_options", {}).get("pythonpath", []))
-    return tuple(path for value in values for path in (value.split() if isinstance(value, str) else value))
+    return tuple(path for value in values for path in (shlex.split(value) if isinstance(value, str) else value))
 
 
 def _suites(table: dict) -> dict[str, tuple[str, ...]]:

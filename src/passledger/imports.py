@@ -301,7 +301,7 @@ def _passes_path_module(node: ast.AST) -> bool:
 
 
 def _is_path_module(node: ast.AST) -> bool:
-    return isinstance(node, ast.Name) and node.id in PATH_MODULES
+    return (isinstance(node, ast.Name) and node.id in PATH_MODULES) or (isinstance(node, ast.Attribute) and node.attr in PATH_MODULES)
 
 
 def _fold(directory: str) -> str:

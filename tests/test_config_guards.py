@@ -42,13 +42,18 @@ class ConfigGuardTest(unittest.TestCase):
         self.assertIn("wrong type", err)
 
     def test_pytest_pythonpath_joins_the_python_roots(self):
-        files = FILES | {"src/mypkg/__init__.py": "", "src/mypkg/helpers.py": "X = 1\n", "tests/test_mod.py": "from mypkg.helpers import X\n"}
-        for table in ("[tool.pytest.ini_options]", "[tool.pytest]"):
-            with self.subTest(table):
-                repo = Repo(files, CONFIG + f'\n{table}\npythonpath = ["src", "../outside"]\n')
+        cases = (
+            ("[tool.pytest.ini_options]", '["src", "../outside"]', "src"),
+            ("[tool.pytest]", '["src", "../outside"]', "src"),
+            ("[tool.pytest.ini_options]", "\"'my src' ../outside\"", "my src"),
+        )
+        for table, value, root in cases:
+            with self.subTest(table=table, value=value):
+                files = FILES | {f"{root}/mypkg/__init__.py": "", f"{root}/mypkg/helpers.py": "X = 1\n", "tests/test_mod.py": "from mypkg.helpers import X\n"}
+                repo = Repo(files, CONFIG + f"\n{table}\npythonpath = {value}\n")
                 self.addCleanup(repo.close)
                 repo.pass_selected()
-                repo.write({"src/mypkg/helpers.py": "X = 2\n"})
+                repo.write({f"{root}/mypkg/helpers.py": "X = 2\n"})
                 self.assertIn("tests/test_mod.py", repo.select())
 
     def test_absolute_python_root_exits_2(self):
