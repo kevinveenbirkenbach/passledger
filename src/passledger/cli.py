@@ -13,6 +13,7 @@ from xml.etree.ElementTree import ParseError
 
 from passledger import __version__
 from passledger.config import Config, ConfigError, load
+from passledger.fingerprint import ALWAYS
 from passledger.gitfs import toplevel, worktree_blobs
 from passledger.junit import results
 from passledger.ledger import Ledger
@@ -106,8 +107,9 @@ def _record(config: Config, args: argparse.Namespace) -> int:
         return 1
     by_file = results(args.reports, sorted(fingerprints), config.root)
     now = current(config, args.suite, sorted(fingerprints))
-    changed = {path for path, fingerprint in fingerprints.items() if now.get(path) != fingerprint}
-    rows = _passing(by_file, fingerprints, changed, args.suite)
+    always = {path for path, fingerprint in fingerprints.items() if fingerprint.startswith(ALWAYS)}
+    changed = {path for path, fingerprint in fingerprints.items() if now.get(path) != fingerprint} - always
+    rows = _passing(by_file, fingerprints, changed | always, args.suite)
     ledger = Ledger(config.ledger)
     try:
         revoked = ledger.revoke(_failing(by_file, fingerprints))

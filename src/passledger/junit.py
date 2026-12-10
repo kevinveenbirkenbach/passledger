@@ -37,7 +37,10 @@ def _relative(file: str, root: Path) -> str | None:
             return None
         candidate, base = inside[0]
         file = candidate.relative_to(base).as_posix()
-    return posixpath.normpath(PurePosixPath(file).as_posix())
+    relative = posixpath.normpath(PurePosixPath(file).as_posix())
+    if relative == ".." or relative.startswith("../"):
+        raise ValueError(f"a case names {file} outside the repository; give the runner the repository root as its root")
+    return relative
 
 
 def _file_owners(case: ET.Element, parents: dict[ET.Element, ET.Element], root: Path) -> list[str | None]:
@@ -118,9 +121,9 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
 def _report(report: Path, known: list[str], root: Path) -> tuple[dict[str, FileResult], list[Placed], bool]:
     try:
         tree = ET.parse(report)
-    except ET.ParseError as exc:
-        raise ET.ParseError(f"{report} is no JUnit XML: {exc}") from exc
-    by_file, placed, orphan_failure = _cases(tree, known, root)
+        by_file, placed, orphan_failure = _cases(tree, known, root)
+    except (ET.ParseError, LookupError, ValueError) as exc:
+        raise ET.ParseError(f"{report} is no JUnit XML of this repository: {exc}") from exc
     return by_file, placed, orphan_failure or any(_failed_suite(suite) for suite in tree.iter() if suite.tag in SUITES)
 
 

@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from passledger.junit import results
@@ -66,6 +67,16 @@ class JunitTest(unittest.TestCase):
         for name, xml in ORPHANS.items():
             with self.subTest(name):
                 self.assertFalse(self.fold(xml)["tests/test_a.py"].passed)
+
+    def test_a_report_from_a_root_below_the_repository_is_refused(self):
+        xml = '<testsuite><testcase classname="tests.test_x" name="t" file="../tests/test_x.py"><skipped/></testcase></testsuite>'
+        with self.assertRaisesRegex(ET.ParseError, "outside the repository"):
+            self.fold_planned(xml, ["tests/test_x.py", "pkg/tests/test_x.py"])
+
+    def test_a_report_in_an_encoding_expat_cannot_read_is_refused(self):
+        for encoding in ("x-nope", "Shift_JIS"):
+            with self.subTest(encoding), self.assertRaisesRegex(ET.ParseError, "is no JUnit XML"):
+                self.fold(f'<?xml version="1.0" encoding="{encoding}"?><testsuite/>')
 
     def test_a_failure_whose_classname_fits_two_files_fails_the_report(self):
         xml = (

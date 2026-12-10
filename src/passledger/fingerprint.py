@@ -12,6 +12,8 @@ from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
 from passledger.patterns import declared, select
 
+ALWAYS = "always-"
+
 
 class Needs(NamedTuple):
     patterns: tuple[str, ...]
@@ -136,15 +138,16 @@ class Fingerprinter:
             The hex sha256 fingerprint over the salt, the global inputs, the
             test's patterns and its own paths; a pattern group is hashed once
             per tree, however many tests share it. A test whose import closure
-            is not fully parsed gets a random fingerprint, so it always runs.
+            is not fully parsed gets a random fingerprint starting with
+            `ALWAYS`, so it always runs and record knows why it changed.
         """
         needs = self.inputs.of(test)
+        if not needs.parsed:
+            return f"{ALWAYS}{secrets.token_hex(32)}"
         sha = hashlib.sha256(_bytes(f"{self._salt}\0{test}\n"))
         sha.update(f"global {self._group(self.inputs.config.global_inputs)}\n".encode())
         sha.update(f"covers {self._group(needs.patterns)}\n".encode())
         self._update(sha, needs.own)
-        if not needs.parsed:
-            sha.update(secrets.token_bytes(32))
         return sha.hexdigest()
 
 

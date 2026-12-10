@@ -16,12 +16,16 @@ class SelectRecordTest(unittest.TestCase):
     def tearDown(self):
         self.repo.close()
 
-    def pass_all(self):
+    def record_selected(self, during=None):
         plan = self.repo.root / "build" / "plan.json"
         selected = self.repo.select("--plan", str(plan))
+        self.repo.write(during or {})
         report = self.repo.junit("unit.xml", dict.fromkeys(selected, True))
-        code, _, _ = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
-        self.assertEqual(code, 0)
+        code, _, err = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        return code, err
+
+    def pass_all(self):
+        self.assertEqual(self.record_selected()[0], 0)
 
     def test_first_run_selects_every_test(self):
         self.assertEqual(self.repo.select(), ALL)
@@ -212,11 +216,7 @@ class SelectRecordTest(unittest.TestCase):
                 self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
 
     def test_record_skips_tests_whose_inputs_changed_since_the_plan(self):
-        plan = self.repo.root / "build" / "plan.json"
-        selected = self.repo.select("--plan", str(plan))
-        self.repo.write({"src/util/helper.py": "VALUE = 2\n"})
-        report = self.repo.junit("unit.xml", dict.fromkeys(selected, True))
-        _, _, err = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        _, err = self.record_selected({"src/util/helper.py": "VALUE = 2\n"})
         self.assertIn("inputs changed since the plan, not recorded: tests/test_calc.py", err)
         self.repo.write({"src/util/helper.py": "VALUE = 1\n"})
         self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
@@ -225,6 +225,13 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"tests/test_broken.py": "def (:\n"})
         self.repo.commit("broken")
         self.pass_all()
+        self.assertEqual(self.repo.select(), ["tests/test_broken.py"])
+
+    def test_record_does_not_call_an_always_run_test_changed(self):
+        self.repo.write({"tests/test_broken.py": "def (:\n"})
+        self.repo.commit("broken")
+        _, err = self.record_selected()
+        self.assertNotIn("inputs changed", err)
         self.assertEqual(self.repo.select(), ["tests/test_broken.py"])
 
     def test_fingerprint_survives_a_checkout_round_trip(self):
