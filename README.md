@@ -93,11 +93,14 @@ inputs = ["**"]
 passledger select --suite unit-python --plan build/plan.json > build/selected.txt
 if [ -s build/selected.txt ]; then
   pytest $(cat build/selected.txt) --junitxml build/unit.xml
-  passledger record --suite unit-python --plan build/plan.json build/unit.xml
+  status=$?
+  if [ "$status" -le 1 ]; then
+    passledger record --suite unit-python --plan build/plan.json build/unit.xml
+  fi
 fi
 ```
 
-An empty selection means every test passed before or is proven by the base; run nothing then, since a runner given no path, such as bare `pytest`, collects its whole default set.
+An empty selection means every test passed before or is proven by the base; run nothing then, since a runner given no path, such as bare `pytest`, collects its whole default set. pytest exits 0 when every test passed and 1 when some failed; any other status, such as 2 after an interrupt or a `pytest.exit` call, leaves a report of the cases that ran so far, so record only after 0 or 1.
 
 | Command | Does |
 |---|---|
@@ -107,7 +110,7 @@ An empty selection means every test passed before or is proven by the base; run 
 | `prune --older-than 30d` | deletes old pass rows; failure marks stay |
 | `durations PATH...` | prints the last passing duration of test files as JSON |
 
-JUnit test cases are assigned to a file by their `file` attribute or their suite's, a relative one read from the repository root, and otherwise by a `classname` that starts with the dotted path of a planned test file. A runner must therefore take the repository root as its own root, such as pytest with `--rootdir` set to it when a subdirectory holds its own pytest configuration; a case that shows a runner rooted below it, a relative `file` above the root that names a planned file after its leading `..` or a `classname` starting with a dot, as pytest writes one for a file above its root, counts as a failure no planned file owns, while a `file` outside the repository naming no planned file, such as that of a test inherited from an installed package, counts for no file. A report that is no XML expat can read, such as one declaring Shift_JIS, exits 2 naming it and records nothing. `record` counts the cases a report holds, not the cases a file has, so record only after a run of the whole selected files, never after `-k`, `--deselect`, `-x` or an interrupt. `record` checks the inputs against the plan when it runs, not while the tests ran, and trusts the plan at `--plan` to be the one of the run that wrote the reports: give runs that overlap in one worktree their own plan and report paths, and do not change inputs while the tests run and change them back before `record`.
+JUnit test cases are assigned to a file by their `file` attribute or their suite's, a relative one read from the repository root, and otherwise by a `classname` that starts with the dotted path of a planned test file. A runner must therefore take the repository root as its own root, such as pytest with `--rootdir` set to it when a subdirectory holds its own pytest configuration; a case whose relative `file` leads above the root and names a planned file after its leading `..`, as pytest's `junit_family = "xunit1"` writes one for a runner rooted below the repository, counts as a failure no planned file owns, while a `file` outside the repository naming no planned file, such as that of a test inherited from an installed package, counts for no file. A report without `file` attributes, such as pytest's default `xunit2`, shows no runner root, so passledger cannot see a runner rooted below the repository there. A report that is no XML expat can read, such as one declaring Shift_JIS, exits 2 naming it and records nothing. `record` counts the cases a report holds, not the cases a file has, so record only after a run of the whole selected files, never after `-k`, `--deselect`, `-x` or an interrupt. `record` checks the inputs against the plan when it runs, not while the tests ran, and trusts the plan at `--plan` to be the one of the run that wrote the reports: give runs that overlap in one worktree their own plan and report paths, and do not change inputs while the tests run and change them back before `record`.
 
 ## Trust 🔒
 

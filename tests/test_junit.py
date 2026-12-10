@@ -47,8 +47,6 @@ ORPHANS = {
     '<testcase name="u" file="tests/../tests/test_a.py"><failure/></testcase></testsuite>',
     "file of a runner rooted below the repository": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase name="u" file="../tests/test_b.py"><skipped/></testcase></testsuite>',
-    "classname of a runner rooted below the repository": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
-    '<testcase classname="...tests.test_b" name="u"><skipped/></testcase></testsuite>',
 }
 
 
@@ -79,6 +77,10 @@ class JunitTest(unittest.TestCase):
             "</testsuite>"
         )
         self.assertTrue(self.fold(xml)["tests/test_a.py"].passed)
+
+    def test_a_test_under_a_dot_directory_passes(self):
+        xml = '<testsuite><testcase classname=".github.scripts.test_r" name="t" time="1"/></testsuite>'
+        self.assertTrue(self.fold_planned(xml, [".github/scripts/test_r.py", "tests/test_a.py"])[".github/scripts/test_r.py"].passed)
 
     def test_a_report_in_an_encoding_expat_cannot_read_is_refused(self):
         for encoding in ("x-nope", "Shift_JIS"):
