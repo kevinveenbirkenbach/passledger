@@ -257,9 +257,7 @@ class SelectRecordTest(unittest.TestCase):
     def test_pass_under_one_suite_does_not_skip_another(self):
         repo = Repo(FILES, CONFIG + '\n[[tool.passledger.suite]]\nname = "again"\ntests = ["tests/**/test_*.py"]\n')
         self.addCleanup(repo.close)
-        plan = repo.root / "build" / "plan.json"
-        selected = repo.select("--plan", str(plan))
-        repo.run("record", "--suite", "unit", "--plan", str(plan), str(repo.junit("unit.xml", dict.fromkeys(selected, True))))
+        repo.pass_selected()
         _, out, _ = repo.run("select", "--suite", "again")
         self.assertEqual(out.split(), ["tests/test_calc.py", "tests/test_other.py"])
 

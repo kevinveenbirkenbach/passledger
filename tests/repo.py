@@ -92,6 +92,11 @@ class Repo:
         assert code == 0, code
         return out.split()
 
+    def pass_selected(self) -> None:
+        plan = self.root / "build" / "plan.json"
+        selected = self.select("--plan", str(plan))
+        self.run("record", "--suite", "unit", "--plan", str(plan), str(self.junit("unit.xml", dict.fromkeys(selected, True))))
+
     def junit(self, name: str, cases: dict[str, bool]) -> Path:
         rows = []
         for path, ok in cases.items():

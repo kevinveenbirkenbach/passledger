@@ -90,15 +90,19 @@ def _strings(table: dict, key: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _table(root: Path) -> dict:
+def _document(root: Path) -> dict:
     pyproject = root / CONFIG_FILE
     if not pyproject.is_file():
         return {}
     try:
-        document = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        return tomllib.loads(pyproject.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise ConfigError(f"{pyproject} is no TOML: {exc}") from exc
-    return document.get("tool", {}).get("passledger", {})
+
+
+def _pytest_paths(document: dict) -> tuple[str, ...]:
+    value = document.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("pythonpath", [])
+    return tuple(value.split() if isinstance(value, str) else value)
 
 
 def _suites(table: dict) -> dict[str, tuple[str, ...]]:
@@ -181,11 +185,12 @@ def inside(root: Path, path: Path) -> bool:
     return path.resolve().is_relative_to(root.resolve())
 
 
-def _python_roots(table: dict, root: Path) -> tuple[str, ...]:
+def _python_roots(table: dict, root: Path, pytest_paths: tuple[str, ...]) -> tuple[str, ...]:
     roots = _strings(table, "python-roots")
     if any(Path(entry).is_absolute() or not inside(root, root / entry) for entry in roots):
         raise ConfigError("[tool.passledger] python-roots must be repository-relative directories inside the repository")
-    return roots
+    added = (str(entry) for entry in pytest_paths if not Path(str(entry)).is_absolute() and inside(root, root / str(entry)))
+    return tuple(dict.fromkeys([*(roots or (".",)), *added]))  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
 
 
 def _baseline(table: dict, root: Path) -> Path | None:
@@ -203,15 +208,18 @@ def load(root: Path) -> Config:
         root: the repository root holding `pyproject.toml`.
 
     Returns:
-        The `[tool.passledger]` table as a Config; `PASSLEDGER_DB` overrides its ledger path.
+        The `[tool.passledger]` table as a Config; `PASSLEDGER_DB` overrides its ledger path,
+        and the `pythonpath` of `[tool.pytest.ini_options]` inside the repository joins the
+        Python roots, as pytest puts it on `sys.path`.
     """
     try:
-        return _config(root, _table(root))
+        document = _document(root)
+        return _config(root, document.get("tool", {}).get("passledger", {}), _pytest_paths(document))
     except (AttributeError, TypeError) as exc:
         raise ConfigError(f"[tool.passledger] holds a value of the wrong type: {exc}") from exc
 
 
-def _config(root: Path, table: dict) -> Config:
+def _config(root: Path, table: dict, pytest_paths: tuple[str, ...]) -> Config:
     return Config(
         root=root,
         ledger=_ledger(table, root),
@@ -220,7 +228,7 @@ def _config(root: Path, table: dict) -> Config:
         defaults=_rules(table, "default", "test", "inputs"),
         global_inputs=_strings(table, "global"),
         salt_env=_strings(table, "salt-env"),
-        python_roots=_python_roots(table, root) or (".",),  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
+        python_roots=_python_roots(table, root, pytest_paths),
         base=_base(table),
         base_proof=_text(table, "base-proof"),
         exempt=_exempt(table),

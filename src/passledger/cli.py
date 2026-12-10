@@ -96,7 +96,8 @@ def _passing(by_file: dict, fingerprints: dict[str, str], changed: set[str], sui
 
 
 def _failing(by_file: dict, fingerprints: dict[str, str]) -> list[str]:
-    return [fingerprints[path] for path, result in sorted(by_file.items()) if result.failed and path in fingerprints]
+    failed = (fingerprints[path] for path, result in sorted(by_file.items()) if result.failed and path in fingerprints)
+    return [fingerprint for fingerprint in failed if not fingerprint.startswith(ALWAYS)]
 
 
 def _record(config: Config, args: argparse.Namespace) -> int:

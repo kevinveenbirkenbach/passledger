@@ -41,6 +41,14 @@ class ConfigGuardTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("wrong type", err)
 
+    def test_pytest_pythonpath_joins_the_python_roots(self):
+        files = FILES | {"src/mypkg/__init__.py": "", "src/mypkg/helpers.py": "X = 1\n", "tests/test_mod.py": "from mypkg.helpers import X\n"}
+        repo = Repo(files, CONFIG + '\n[tool.pytest.ini_options]\npythonpath = ["src", "../outside"]\n')
+        self.addCleanup(repo.close)
+        repo.pass_selected()
+        repo.write({"src/mypkg/helpers.py": "X = 2\n"})
+        self.assertIn("tests/test_mod.py", repo.select())
+
     def test_absolute_python_root_exits_2(self):
         repo = Repo(FILES, CONFIG.replace('python-roots = ["."]', 'python-roots = ["/src"]'))
         self.addCleanup(repo.close)
