@@ -391,6 +391,14 @@ class BaseProofTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("cannot run", err)
 
+    def test_proof_command_does_not_run_for_tests_that_always_run(self):
+        repo = self.repo_with_proof("passledger-no-such-program")
+        repo.write({"tests/test_broken.py": "def (:\n"})
+        plan = repo.root / "build" / "plan.json"
+        selected = repo.select("--all", "--plan", str(plan))
+        repo.run("record", "--suite", "unit", "--plan", str(plan), str(repo.junit("unit.xml", dict.fromkeys(selected, True))))
+        self.assertEqual(repo.select(), ["tests/test_broken.py"])
+
     def test_proof_command_receives_the_ledger_path(self):
         repo = self.repo_with_proof("sh -c 'test -f $(dirname $PASSLEDGER_DB)/../pyproject.toml'")
         self.assertEqual(repo.select(), ["tests/test_other.py"])

@@ -45,6 +45,10 @@ ORPHANS = {
     "</testsuite>",
     "unnormalised file path": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase name="u" file="tests/../tests/test_a.py"><failure/></testcase></testsuite>',
+    "file of a runner rooted below the repository": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
+    '<testcase name="u" file="../tests/test_b.py"><skipped/></testcase></testsuite>',
+    "classname of a runner rooted below the repository": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
+    '<testcase classname="...tests.test_b" name="u"><skipped/></testcase></testsuite>',
 }
 
 
@@ -68,10 +72,13 @@ class JunitTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse(self.fold(xml)["tests/test_a.py"].passed)
 
-    def test_a_report_from_a_root_below_the_repository_is_refused(self):
-        xml = '<testsuite><testcase classname="tests.test_x" name="t" file="../tests/test_x.py"><skipped/></testcase></testsuite>'
-        with self.assertRaisesRegex(ET.ParseError, "outside the repository"):
-            self.fold_planned(xml, ["tests/test_x.py", "pkg/tests/test_x.py"])
+    def test_a_case_inherited_from_a_file_outside_the_repository_is_no_failure(self):
+        xml = (
+            '<testsuite><testcase classname="tests.test_a" name="own" file="tests/test_a.py" time="1"/>'
+            '<testcase classname="tests.test_a" name="inherited" file="../../usr/lib/python3/site-packages/suite.py"/>'
+            "</testsuite>"
+        )
+        self.assertTrue(self.fold(xml)["tests/test_a.py"].passed)
 
     def test_a_report_in_an_encoding_expat_cannot_read_is_refused(self):
         for encoding in ("x-nope", "Shift_JIS"):

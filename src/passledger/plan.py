@@ -6,7 +6,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 from passledger.config import LEDGER_ENV, Config, ConfigError
-from passledger.fingerprint import Fingerprinter, Inputs
+from passledger.fingerprint import ALWAYS, Fingerprinter, Inputs
 from passledger.gitfs import (
     Tree,
     commit_blobs,
@@ -107,7 +107,7 @@ def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: 
         fingerprint equals the one at the configured base and the base proof
         command accepts that base commit, unless the ledger saw the test fail
         under that fingerprint; the command runs only when the ledger leaves
-        such a test to run. The base fingerprint resolves its inputs and
+        such a test to run that is not one passledger always runs. The base fingerprint resolves its inputs and
         symbolic links over the base commit's files, so a deleted, renamed or
         retargeted input breaks the equality.
     """
@@ -119,11 +119,15 @@ def plan(config: Config, ledger: Ledger, suite: str, scope: list[str], run_all: 
     passed = ledger.passed(fingerprints.values())
     selection.cached = sum(fp in passed for fp in fingerprints.values())
     pending = {test: fp for test, fp in fingerprints.items() if fp not in passed}
-    failed = ledger.failed(pending.values())
-    base = _base(config, suite) if set(pending.values()) - failed else None
+    _prove(config, suite, pending, ledger.failed(pending.values()), selection)
+    return selection
+
+
+def _prove(config: Config, suite: str, pending: dict[str, str], failed: set[str], selection: Selection) -> None:
+    provable = {fingerprint for fingerprint in pending.values() if not fingerprint.startswith(ALWAYS)} - failed
+    base = _base(config, suite) if provable else None
     for test, fingerprint in pending.items():
-        if base is not None and fingerprint not in failed and base.of(test) == fingerprint:
+        if base is not None and fingerprint in provable and base.of(test) == fingerprint:
             selection.proven += 1
         else:
             selection.selected[test] = fingerprint
-    return selection

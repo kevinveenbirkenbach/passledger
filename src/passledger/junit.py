@@ -6,6 +6,7 @@ import posixpath
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass
+from itertools import dropwhile
 from pathlib import Path, PurePosixPath
 
 NOT_PASSED = {"failure", "error", "skipped"}
@@ -37,10 +38,13 @@ def _relative(file: str, root: Path) -> str | None:
             return None
         candidate, base = inside[0]
         file = candidate.relative_to(base).as_posix()
-    relative = posixpath.normpath(PurePosixPath(file).as_posix())
-    if relative == ".." or relative.startswith("../"):
-        raise ValueError(f"a case names {file} outside the repository; give the runner the repository root as its root")
-    return relative
+    return posixpath.normpath(PurePosixPath(file).as_posix())
+
+
+def _misrooted(case: ET.Element, owner: str | None, planned: set[str]) -> bool:
+    if case.get("classname", "").startswith("."):
+        return True
+    return owner is not None and owner.startswith("../") and "/".join(dropwhile("..".__eq__, owner.split("/"))) in planned
 
 
 def _file_owners(case: ET.Element, parents: dict[ET.Element, ET.Element], root: Path) -> list[str | None]:
@@ -96,7 +100,11 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         case whose `file`, enclosing suite `file` and `classname` name
         different files, as for an inherited test, or whose `classname` fits
         several known files, fails and marks failed every known file, a
-        known file no case names included, as for a collection error.
+        known file no case names included, as for a collection error, and so
+        does a case of a runner rooted below the repository root: a relative
+        `file` above the root that names a known file after its leading
+        `..`, or a `classname` starting with a dot, as pytest writes one for
+        a file above its root.
     """
     by_file: dict[str, FileResult] = {}
     placed: list[Placed] = []
@@ -121,9 +129,9 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
 def _report(report: Path, known: list[str], root: Path) -> tuple[dict[str, FileResult], list[Placed], bool]:
     try:
         tree = ET.parse(report)
-        by_file, placed, orphan_failure = _cases(tree, known, root)
     except (ET.ParseError, LookupError, ValueError) as exc:
-        raise ET.ParseError(f"{report} is no JUnit XML of this repository: {exc}") from exc
+        raise ET.ParseError(f"{report} is no JUnit XML: {exc}") from exc
+    by_file, placed, orphan_failure = _cases(tree, known, root)
     return by_file, placed, orphan_failure or any(_failed_suite(suite) for suite in tree.iter() if suite.tag in SUITES)
 
 
@@ -137,13 +145,18 @@ def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str
         outcome = _outcome(case)
         owner, split = _place(case, parents, known, root)
         stray = split or owner not in planned
-        orphan_failure |= stray and outcome == "failed"
+        orphan_failure |= _orphan(case, owner, planned, stray, outcome)
         if owner in planned:
             placed.append((owner, case, outcome))
             _tally(by_file.setdefault(owner, FileResult()), case, outcome)
-        for other in _named_by(case, parents, known, root) if stray and outcome == "skipped" else ():
-            by_file.setdefault(other, FileResult()).passed = False
+        if stray and outcome == "skipped":
+            for other in _named_by(case, parents, known, root):
+                by_file.setdefault(other, FileResult()).passed = False
     return by_file, placed, orphan_failure
+
+
+def _orphan(case: ET.Element, owner: str | None, planned: set[str], stray: bool, outcome: str) -> bool:
+    return (stray and outcome == "failed") or _misrooted(case, owner, planned)
 
 
 def _tally(result: FileResult, case: ET.Element, outcome: str) -> None:
