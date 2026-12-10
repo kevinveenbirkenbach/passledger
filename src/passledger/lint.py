@@ -49,14 +49,16 @@ def mirror_findings(config: Config, files: set[str]) -> list[str]:
     Returns:
         One line per source without its mirrored test that is neither exempt
         nor in the baseline, per source carrying both a test and the
-        exemption marker, and per baseline entry that has a test by now or
-        no longer exists.
+        exemption marker, and per baseline entry that needs no entry, since
+        its source has a test by now, carries the exemption marker, matches
+        no mirror rule or no longer exists.
     """
     findings, untested = _untested(config, files)
     baseline = _baseline(config)
     findings += [f"{path}: no test at its mirrored path" for path in sorted(untested - baseline)]
     findings += [
-        f"{config.baseline}: {path} is listed but has a test or no longer exists; drop the line"
+        f"{config.baseline}: {path} is listed but needs no entry: it has a test, is exempt, "
+        "matches no mirror rule or no longer exists; drop the line"
         for path in sorted(baseline - untested)
     ]
     return findings

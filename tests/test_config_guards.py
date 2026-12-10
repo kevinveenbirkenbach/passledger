@@ -1,7 +1,10 @@
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tests.repo import ALL, CONFIG, FILES, Repo
@@ -45,15 +48,32 @@ class ConfigGuardTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("python-roots must be repository-relative", err)
 
-    def test_lint_prints_a_source_whose_name_is_no_utf8(self):
+    def test_lint_escapes_the_bytes_of_a_source_name_that_is_no_utf8(self):
         repo = Repo(FILES, CONFIG)
         self.addCleanup(repo.close)
-        (repo.root / "src" / os.fsdecode(b"caf\xe9.py")).write_text("", encoding="utf-8")
+        (repo.root / "src" / os.fsdecode(b"\x9b2J.py")).write_text("", encoding="utf-8")
         repo.commit("latin-1 source")
         argv = [sys.executable, "-m", "passledger", "-C", str(repo.root), "lint"]
         done = subprocess.run(argv, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         self.assertEqual(done.returncode, 1)
-        self.assertIn(b"src/caf\xe9.py", done.stdout)
+        self.assertIn(b"src/\\x9b2J.py", done.stdout)
+        self.assertNotIn(b"\x9b", done.stdout)
+
+    def test_select_escapes_a_path_argument_in_its_error(self):
+        repo = Repo(FILES, CONFIG)
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit", "gone\x1b]0;title\x07.py")
+        self.assertEqual(code, 2)
+        self.assertIn("gone\\x1b]0;title\\x07.py does not exist", err)
+        self.assertNotIn("\x1b", err)
+
+    def test_git_failure_names_the_reason_git_gives(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        argv = [sys.executable, "-m", "passledger", "-C", str(outside), "lint"]
+        done = subprocess.run(argv, capture_output=True, text=True, env={**os.environ, "GIT_CEILING_DIRECTORIES": str(outside.parent), "LC_ALL": "C"})
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("not a git repository", done.stderr)
 
     def test_lint_escapes_control_characters_of_a_path(self):
         repo = Repo(FILES, CONFIG)

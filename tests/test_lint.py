@@ -65,7 +65,14 @@ class LintTest(unittest.TestCase):
         config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "", "baseline.txt": "src/a.py\n"}, config)
         self.assertEqual(code, 1)
-        self.assertIn("src/a.py is listed but has a test", out[0])
+        self.assertIn("src/a.py is listed but needs no entry", out[0])
+
+    def test_baseline_entry_of_an_exempt_source_names_the_exemption(self):
+        config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)
+        files = {"src/a.py": "# nocheck: mirrored-unit-test - live console only\n", "baseline.txt": "src/a.py\n"}
+        code, out = self.lint(files, config)
+        self.assertEqual(code, 1)
+        self.assertIn("is exempt", out[0])
 
     def test_baseline_that_is_no_utf8_exits_2(self):
         config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)

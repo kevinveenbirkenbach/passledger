@@ -156,6 +156,11 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"tests/__pycache__/stale.cpython-312.pyc": "\x00two"})
         self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_other.py"])
 
+    def test_bytecode_cache_python_writes_beside_untracked_selects_nothing(self):
+        self.pass_all()
+        self.repo.write({"tests/__pycache__/test_calc.cpython-312-pytest-8.3.0.pyc": "\x00one"})
+        self.assertEqual(self.repo.select(), [])
+
     def test_test_with_its_own_stored_bytecode_always_runs(self):
         self.repo.write({"tests/__pycache__/test_calc.cpython-312.pyc": "\x00one"})
         self.repo.commit("tracked bytecode")

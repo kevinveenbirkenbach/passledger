@@ -50,7 +50,9 @@ def worktree_blobs(root: Path) -> dict[str, str]:
 
     Returns:
         Path to `<mode>:<id>` of every tracked and untracked, not ignored
-        file as it is on disk, so a changed executable bit changes it too:
+        file as it is on disk, so a changed executable bit changes it too,
+        but no untracked file in a `__pycache__` directory, the cache Python
+        writes and checks against its source on every import:
         the index answers for unchanged files, `git hash-object` hashes the
         modified and untracked rest and every file flagged skip-worktree or
         assume-unchanged, whose changes git does not report; a changed path
@@ -65,11 +67,8 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         mode, blob, _ = meta.split()
         blobs[path] = f"{mode}:{blob}"
     heads = _submodule_heads(root, blobs)
-    changed = sorted(
-        set(_z(_git(root, "-c", "core.filemode=true", "ls-files", "-m", "-z")))
-        | set(_z(_git(root, "ls-files", "-o", "--exclude-standard", "-z")))
-        | _flagged(root)
-    )
+    untracked = {path for path in _z(_git(root, "ls-files", "-o", "--exclude-standard", "-z")) if "__pycache__" not in path.split("/")}
+    changed = sorted(set(_z(_git(root, "-c", "core.filemode=true", "ls-files", "-m", "-z"))) | untracked | _flagged(root))
     found = _on_disk(root, changed)
     for path in {*_z(_git(root, "ls-files", "-d", "-z")), *(set(changed) - found.keys())}:
         blobs.pop(path, None)

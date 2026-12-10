@@ -20,8 +20,18 @@ from passledger.lint import covers_findings, mirror_findings
 from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\udc80-\udcff]")
 UNSAFE = re.compile(r"(?:^|/)-|^@|[\s\x00-\x1f\x7f-\x9f\ud800-\udfff*?\[()]")
+
+
+def _shown(text: str) -> str:
+    return CONTROL.sub(lambda match: f"\\x{ord(match.group()) & 0xFF:02x}", text)
+
+
+def _message(exc: Exception) -> str:
+    if isinstance(exc, CalledProcessError) and exc.stderr:
+        return f"{exc}: {os.fsdecode(exc.stderr).strip()}"
+    return str(exc)
 
 
 def _age(value: str) -> float:
@@ -118,7 +128,7 @@ def _lint(config: Config, _args: argparse.Namespace) -> int:
     files = set(worktree_blobs(config.root))
     findings = mirror_findings(config, files) + covers_findings(config, files)
     for finding in findings:
-        print(CONTROL.sub(lambda match: f"\\x{ord(match.group()):02x}", finding))
+        print(_shown(finding))
     return 1 if findings else 0
 
 
@@ -182,5 +192,5 @@ def main(argv: list[str] | None = None) -> int:
         config = load(toplevel(args.directory))
         return args.handler(config, args)
     except (ConfigError, OSError, ParseError, CalledProcessError, sqlite3.Error) as exc:
-        print(f"passledger: {exc}", file=sys.stderr)
+        print(f"passledger: {_shown(_message(exc))}", file=sys.stderr)
         return 2
