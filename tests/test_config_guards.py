@@ -18,6 +18,13 @@ class ConfigGuardTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("must be a path git ignores", err)
 
+    def test_ledger_spelled_as_pathspec_magic_is_checked_literally(self):
+        repo = Repo(FILES, CONFIG.replace(".ledger/ledger.sqlite3", ":.ledger/ledger.sqlite3"))
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("must be a path git ignores", err)
+
     def test_ledger_whose_wal_file_git_does_not_ignore_exits_2(self):
         files = FILES | {".gitignore": ".ledger/\nbuild/\nledger.sqlite3\n"}
         repo = Repo(files, CONFIG.replace(".ledger/ledger.sqlite3", "ledger.sqlite3"))

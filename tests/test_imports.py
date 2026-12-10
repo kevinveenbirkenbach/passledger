@@ -88,6 +88,10 @@ FILES = {
     "pathed_monkeypatch.py": "import sys\ndef test_x(monkeypatch):\n    monkeypatch.setattr(sys, 'path', ['scripts'])\n",
     "pathed_patch.py": "from unittest import mock\nmock.patch('sys.path', ['scripts'])\n",
     "unpathed.py": "import sys\nprint(sys.argv)\n",
+    "hooks/user.py": "import hooked\nimport plain\n",
+    "hooks/hooked.pyx": "X = 1\n",
+    "hooks/plain.py": "",
+    "hooks/plain.yaml": "x: 1\n",
 }
 LINKS = {
     "star/linked": "../shared/sub",
@@ -277,6 +281,12 @@ class ImportGraphTest(unittest.TestCase):
             self.graph.closure("hy-dir/test_h.py", "hy-dir/test_h.py"),
             {"hy-dir/__init__.py", "hy-dir/helpers.py"},
         )
+
+    def test_module_found_only_as_another_file_counts_and_is_unparsed(self):
+        closure = self.graph.closure("hooks/user.py", "hooks/user.py")
+        self.assertIn("hooks/hooked.pyx", closure)
+        self.assertNotIn("hooks/plain.yaml", closure)
+        self.assertIn("hooks/hooked.pyx", self.graph.unparsed)
 
     def test_root_package_leaves_every_file_unparsed(self):
         files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")

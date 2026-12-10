@@ -40,6 +40,7 @@ class ImportGraph:
         self._session_bases: list[PurePosixPath] | None = None
         self._parsed: dict[str, tuple[ast.Module | None, bytes]] = {}
         self._binaries: dict[tuple[str, str], list[str]] = {}
+        self._sources: set[str] = set()
         for path in tree.blobs:
             if PurePosixPath(path).suffix in BINARY_SUFFIXES:
                 directory, _, name = path.rpartition("/")
@@ -56,15 +57,23 @@ class ImportGraph:
         found = set()
         for depth in range(1, len(parts) + 1):
             stem = base.joinpath(*parts[:depth])
+            loaded = self._compiled(stem)
             for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
                 real, passed = self.tree.resolve(candidate)
                 if real in self.tree.blobs:
-                    found.add(candidate)
+                    loaded.add(candidate)
                 else:
                     found.update(passed)
                     found |= self._submodule(real)
-            found |= self._compiled(stem)
+            found |= loaded or self._foreign(stem)
         return found
+
+    def _foreign(self, stem: PurePosixPath) -> set[str]:
+        prefix = f"{stem.name}."
+        names = self.tree.beneath(stem.parent.as_posix())
+        foreign = {(stem.parent / name).as_posix() for name in names if name.startswith(prefix) and "/" not in name}
+        self._sources |= foreign
+        return foreign
 
     def _submodule(self, real: str | None) -> set[str]:
         parents = PurePosixPath(real).parents if real is not None else ()
@@ -162,6 +171,11 @@ class ImportGraph:
             as the package's `__init__`, through linked directories too; such
             a binary passed as `path` is never parsed, so it names nothing
             and is added to `unparsed`, since its own imports are unknown;
+            a module found neither as source, package nor binary counts
+            with every other file of its name beside it, such as a `.pyx`,
+            `.ipynb` or `.hy` file an import hook loads or the source of an
+            extension module built in place, and each of those is
+            unparsed too;
             an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
@@ -193,7 +207,7 @@ class ImportGraph:
             reaches the root, since pytest then imports it from above the
             root.
         """
-        if PurePosixPath(path).suffix in BINARY_SUFFIXES:
+        if PurePosixPath(path).suffix in BINARY_SUFFIXES or path in self._sources:
             self.unparsed.add(path)
             return set()
         if (path, extra) not in self._direct:

@@ -34,7 +34,7 @@ def ignored(root: Path, path: str) -> bool:
         Whether git ignores it; a tracked path never counts as ignored.
     """
     try:
-        _git(root, "check-ignore", "-q", "--", path)
+        _git(root, "check-ignore", "-q", "--", f"./{path}")
     except subprocess.CalledProcessError:
         return False
     return True
@@ -63,7 +63,8 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         HEAD names, whatever the index records, and so does a git
         repository nested untracked in the working tree, which git lists
         as one directory and never as its files; one without a commit
-        counts as `unborn`.
+        counts as `unborn`; their HEAD is read without the `GIT_` variables
+        a git hook passes on, which name the outer repository.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
@@ -84,7 +85,13 @@ def _submodule_heads(root: Path, blobs: dict[str, str]) -> dict[str, str]:
 
 
 def _heads(root: Path, repositories: list[str]) -> dict[str, str]:
-    return {path: f"{GITLINK}:{rev(root / path, 'HEAD') or UNBORN}" for path in repositories}
+    return {path: f"{GITLINK}:{_head(root / path)}" for path in repositories}
+
+
+def _head(repository: Path) -> str:
+    own = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=repository, capture_output=True, env=own)
+    return os.fsdecode(done.stdout).strip() or UNBORN
 
 
 def _flagged(root: Path) -> set[str]:
