@@ -12,6 +12,7 @@
       pyproject = true;
       src = ./.;
       build-system = [ pkgs.python3Packages.setuptools ];
+      makeWrapperArgs = [ "--prefix" "PATH" ":" "${pkgs.git}/bin" ];
     };
     devShells.${system}.default = pkgs.mkShell {
       packages = [ pkgs.python3 pkgs.ruff pkgs.git ];

@@ -102,7 +102,7 @@ def _record(config: Config, args: argparse.Namespace) -> int:
     fingerprints = _plan_file(args.plan)
     stale = [str(r) for r in args.reports if r.stat().st_mtime_ns <= args.plan.stat().st_mtime_ns]
     if stale:
-        print(f"passledger: {', '.join(stale)} not newer than the plan {args.plan}; nothing recorded", file=sys.stderr)
+        print(_shown(f"passledger: {', '.join(stale)} not newer than the plan {args.plan}; nothing recorded"), file=sys.stderr)
         return 1
     by_file = results(args.reports, sorted(fingerprints), config.root)
     now = current(config, args.suite, sorted(fingerprints))
@@ -115,7 +115,7 @@ def _record(config: Config, args: argparse.Namespace) -> int:
     finally:
         ledger.close()
     if changed:
-        print(f"passledger: inputs changed since the plan, not recorded: {', '.join(sorted(changed))}", file=sys.stderr)
+        print(_shown(f"passledger: inputs changed since the plan, not recorded: {', '.join(sorted(changed))}"), file=sys.stderr)
     print(
         f"passledger: {args.suite}: recorded {written} passing of {len(by_file)} reported test files, "
         f"revoked {revoked} earlier passes of failing ones",

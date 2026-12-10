@@ -86,6 +86,15 @@ class SelectRecordTest(unittest.TestCase):
         self.assertIn("not newer than the plan", err)
         self.assertEqual(self.repo.select(), ALL)
 
+    def test_stale_report_name_is_escaped(self):
+        report = self.repo.junit("unit\x1b[2J.xml", dict.fromkeys(ALL, True))
+        plan = self.repo.root / "build" / "plan.json"
+        self.repo.select("--plan", str(plan))
+        os.utime(report, ns=(0, 0))
+        _, _, err = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertIn("unit\\x1b[2J.xml", err)
+        self.assertNotIn("\x1b", err)
+
     def test_plan_that_is_no_object_exits_2(self):
         plan = self.repo.root / "build" / "plan.json"
         self.repo.write({"build/plan.json": "[1, 2]\n"})
@@ -305,13 +314,14 @@ class SelectRecordTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("no regular expression", err)
 
-    def test_malformed_report_exits_2(self):
+    def test_malformed_report_exits_2_naming_the_report(self):
         plan = self.repo.root / "build" / "plan.json"
         self.repo.select("--plan", str(plan))
         report = self.repo.root / "build" / "cut.xml"
         report.write_text("<testsuite><testcase", encoding="utf-8")
-        code, _, _ = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        code, _, err = self.repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
         self.assertEqual(code, 2)
+        self.assertIn(f"{report} is no JUnit XML", err)
 
     def test_durations_reports_the_last_pass(self):
         self.pass_all()

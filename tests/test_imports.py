@@ -282,6 +282,12 @@ class ImportGraphTest(unittest.TestCase):
         graph.closure("plugged.py", "plugged.py")
         self.assertIn("plugged.py", graph.unparsed)
 
+    def test_root_package_leaves_a_module_without_absolute_imports_unparsed(self):
+        files = dict.fromkeys(["__init__.py", *(path for path in FILES if path.startswith("pkg/"))], "blob")
+        graph = ImportGraph(self.root, Tree(files, {}, self.root, True), (".",))
+        graph.closure("pkg/a.py", "pkg/a.py")
+        self.assertIn("pkg/sub/c.py", graph.unparsed)
+
     def test_closure_holds_every_package_init_python_runs(self):
         self.assertEqual(
             self.graph.closure("app/tests/test_a.py", "app/tests/test_a.py"),

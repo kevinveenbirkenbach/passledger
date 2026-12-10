@@ -116,7 +116,10 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
 
 
 def _report(report: Path, known: list[str], root: Path) -> tuple[dict[str, FileResult], list[Placed], bool]:
-    tree = ET.parse(report)
+    try:
+        tree = ET.parse(report)
+    except ET.ParseError as exc:
+        raise ET.ParseError(f"{report} is no JUnit XML: {exc}") from exc
     by_file, placed, orphan_failure = _cases(tree, known, root)
     return by_file, placed, orphan_failure or any(_failed_suite(suite) for suite in tree.iter() if suite.tag in SUITES)
 

@@ -201,6 +201,7 @@ class ImportGraph:
         return self._direct[path, extra]
 
     def _scan(self, path: str, extra: tuple[PurePosixPath, ...]) -> set[str]:
+        self._basedirs(path)
         tree, source = self._parse(path)
         if tree is None:
             return set()
