@@ -101,8 +101,9 @@ def _document(root: Path) -> dict:
 
 
 def _pytest_paths(document: dict) -> tuple[str, ...]:
-    value = document.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("pythonpath", [])
-    return tuple(value.split() if isinstance(value, str) else value)
+    pytest = document.get("tool", {}).get("pytest", {})
+    values = (pytest.get("pythonpath", []), pytest.get("ini_options", {}).get("pythonpath", []))
+    return tuple(path for value in values for path in (value.split() if isinstance(value, str) else value))
 
 
 def _suites(table: dict) -> dict[str, tuple[str, ...]]:
@@ -209,7 +210,7 @@ def load(root: Path) -> Config:
 
     Returns:
         The `[tool.passledger]` table as a Config; `PASSLEDGER_DB` overrides its ledger path,
-        and the `pythonpath` of `[tool.pytest.ini_options]` inside the repository joins the
+        and the `pythonpath` of `[tool.pytest]` and `[tool.pytest.ini_options]` inside the repository joins the
         Python roots, as pytest puts it on `sys.path`.
     """
     try:

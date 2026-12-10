@@ -79,7 +79,7 @@ inputs = ["**"]
 | `ledger` | SQLite file of the passes; `PASSLEDGER_DB` overrides it; inside the repository, whichever names it, it must be a path git ignores, together with its `-wal`, `-shm` and `-journal` files, so a commit cannot bring its own passes and the ledger's own files never enter a fingerprint; default `$XDG_CACHE_HOME/passledger/ledger.sqlite3` |
 | `global` | globs whose files enter every fingerprint |
 | `salt-env` | environment variables whose values enter every fingerprint |
-| `python-roots` | repository-relative directories inside the repository absolute Python imports resolve from, `.` when unset; the `pythonpath` of `[tool.pytest.ini_options]` in the same `pyproject.toml` joins them, while a directory that `pytest.ini`, `setup.cfg`, `tox.ini` or an editable install puts on `sys.path`, such as `src` of a src layout, must be listed here, or imports from it count for no file |
+| `python-roots` | repository-relative directories inside the repository absolute Python imports resolve from, `.` when unset; the `pythonpath` of `[tool.pytest.ini_options]` or of the native `[tool.pytest]` table in the same `pyproject.toml` joins them, while a directory that `pytest.toml`, `.pytest.toml`, `pytest.ini`, `setup.cfg`, `tox.ini` or an editable install puts on `sys.path`, such as `src` of a src layout, must be listed here, or imports from it count for no file |
 | `base`, `base-proof` | a test whose fingerprint, computed over the files of `base`, equals its current one is skipped when `base-proof`, with `{sha}` replaced by the base commit and `{suite}` by the suite, exits 0, unless the ledger saw the test fail under that fingerprint; the base fingerprint takes the `salt-env` values of the running `select`, so `base-proof` must exit 0 only for a base whose tests of that suite passed with those same values; it runs without a shell, with no input, its output sent to standard error so the selection stays clean, and sees the ledger path in `PASSLEDGER_DB` and the suite in `PASSLEDGER_SUITE`; `base` must not start with `-` |
 | `exempt` | regular expression; a source whose text matches it is exempt from the mirror duty of `lint` |
 | `baseline` | file inside the repository listing sources allowed to lack their mirrored test; `lint` fails a line whose source has a test by now, carries the exemption marker, matches no mirror rule or no longer exists, while a line a change adds is for review to refuse |
@@ -90,10 +90,14 @@ inputs = ["**"]
 ## Usage 🚀
 
 ```bash
+mkdir -p build
 passledger select --suite unit-python --plan build/plan.json > build/selected.txt
 status=0
 if [ -s build/selected.txt ]; then
   pytest $(cat build/selected.txt) --junitxml build/unit.xml || status=$?
+  if [ "$status" -eq 5 ]; then
+    status=0
+  fi
   if [ "$status" -le 1 ]; then
     passledger record --suite unit-python --plan build/plan.json build/unit.xml
   fi
@@ -101,7 +105,7 @@ fi
 exit "$status"
 ```
 
-An empty selection means every test passed before or is proven by the base; run nothing then, since a runner given no path, such as bare `pytest`, collects its whole default set. pytest exits 0 when every test passed and 1 when some failed; any other status, such as 2 after an interrupt or a `pytest.exit` call, leaves a report of the cases that ran so far, so record only after 0 or 1; `|| status=$?` keeps a failing run from ending a shell started with `-e`, as CI runners start theirs, before record, and the last line hands pytest's status on.
+An empty selection means every test passed before or is proven by the base; run nothing then, since a runner given no path, such as bare `pytest`, collects its whole default set. pytest exits 0 when every test passed, 1 when some failed and 5 when it collected none, as when the only selected file skips itself at module level, which records nothing and stays selected, so the example takes 5 for 0; any other status, such as 2 after an interrupt or a `pytest.exit` call, leaves a report of the cases that ran so far, so record only after 0 or 1; `|| status=$?` keeps a failing run from ending a shell started with `-e`, as CI runners start theirs, before record, and the last line hands pytest's status on.
 
 | Command | Does |
 |---|---|
