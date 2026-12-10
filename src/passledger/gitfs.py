@@ -11,6 +11,7 @@ REGULAR = "100644"
 EXECUTABLE = "100755"
 LINK = "120000"
 GITLINK = "160000"
+UNBORN = "unborn"
 SYMLINK_DEPTH = 40
 HASH_BATCH = 500
 
@@ -61,7 +62,8 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         it points to; a checked-out submodule counts by the commit its
         HEAD names, whatever the index records, and so does a git
         repository nested untracked in the working tree, which git lists
-        as one directory and never as its files.
+        as one directory and never as its files; one without a commit
+        counts as `unborn`.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
@@ -82,7 +84,7 @@ def _submodule_heads(root: Path, blobs: dict[str, str]) -> dict[str, str]:
 
 
 def _heads(root: Path, repositories: list[str]) -> dict[str, str]:
-    return {path: f"{GITLINK}:{_git(root / path, 'rev-parse', 'HEAD').strip()}" for path in repositories}
+    return {path: f"{GITLINK}:{rev(root / path, 'HEAD') or UNBORN}" for path in repositories}
 
 
 def _flagged(root: Path) -> set[str]:

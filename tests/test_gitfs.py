@@ -118,7 +118,11 @@ class WorktreeBlobsTest(unittest.TestCase):
         sub = Repo({"s.txt": "one\n"}, CONFIG)
         self.addCleanup(sub.close)
         repo.git("clone", "-q", str(sub.root), "vendor/lib")
-        self.assertEqual(worktree_blobs(repo.root)["vendor/lib"], f"160000:{sub.git('rev-parse', 'HEAD')}")
+        repo.git("init", "-q", "vendor/fresh")
+        repo.write({"vendor/fresh/x.py": "X = 1\n"})
+        blobs = worktree_blobs(repo.root)
+        self.assertEqual(blobs["vendor/lib"], f"160000:{sub.git('rev-parse', 'HEAD')}")
+        self.assertEqual(blobs["vendor/fresh"], "160000:unborn")
 
     def test_names_git_would_unquote_hash_their_own_content(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)
