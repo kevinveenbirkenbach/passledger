@@ -6,10 +6,19 @@ from pathlib import Path, PurePosixPath
 from passledger.gitfs import Tree
 
 BINARY_SUFFIXES = {".so", ".pyd", ".pyc"}
-IMPORT_PATH_NAMES = ("meta_path", "path_hooks", "path_importer_cache", "addsitedir", "PYTHONPATH", "__path__")
+IMPORT_PATH_NAMES = (
+    "sys.path",
+    "meta_path",
+    "path_hooks",
+    "path_importer_cache",
+    "addsitedir",
+    "PYTHONPATH",
+    "__path__",
+    "syspath_prepend",
+    "syspathinsert",
+)
 PATH_MODULES = {"sys", "site"}
 PATH_ATTRIBUTES = {"path", "__dict__"}
-INTROSPECTION = {"getattr", "setattr", "delattr", "vars"}
 
 
 class ImportGraph:
@@ -170,13 +179,13 @@ class ImportGraph:
             an identifier as Python normalises it or in a string constant
             anywhere else in it too, or that names `__getattr__` other than
             as a method a class body defines, or that may change where
-            Python imports from, naming `meta_path`, `path_hooks`,
-            `path_importer_cache`, `addsitedir`, `PYTHONPATH` or `__path__`
-            in an identifier or a string constant, reaching `path` or
-            `__dict__` of `sys` or `site`, passing either to `getattr`,
-            `setattr`, `delattr` or `vars`, importing from either or
-            importing either from another module or under another name, is
-            added to `unparsed`, and so
+            Python imports from, naming `sys.path`, `meta_path`,
+            `path_hooks`, `path_importer_cache`, `addsitedir`, `PYTHONPATH`,
+            `__path__` or pytest's `syspath_prepend` or `syspathinsert` in
+            an identifier or a string constant, reaching `path` or
+            `__dict__` of `sys` or `site`, passing either to any call,
+            importing from either or importing either from another module
+            or under another name, is added to `unparsed`, and so
             is a repository file it cannot read, such as the submodule an
             import reaches into, which counts by its gitlink, and, when the
             repository
@@ -275,7 +284,7 @@ def _reaches_path_module(node: ast.AST) -> bool:
         return _imports_path_module(node)
     if isinstance(node, ast.Attribute):
         return node.attr in PATH_ATTRIBUTES and _is_path_module(node.value)
-    return _introspects_path_module(node)
+    return _passes_path_module(node)
 
 
 def _imports_path_module(node: ast.Import | ast.ImportFrom) -> bool:
@@ -284,10 +293,10 @@ def _imports_path_module(node: ast.Import | ast.ImportFrom) -> bool:
     return any(alias.name in PATH_MODULES and alias.asname for alias in node.names)
 
 
-def _introspects_path_module(node: ast.AST) -> bool:
-    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+def _passes_path_module(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
         return False
-    return node.func.id in INTROSPECTION and any(_is_path_module(arg) for arg in node.args)
+    return any(_is_path_module(arg) for arg in (*node.args, *(keyword.value for keyword in node.keywords)))
 
 
 def _is_path_module(node: ast.AST) -> bool:

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from passledger.config import ConfigError
 
-DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S+)")
+DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S.*)")
 CLOSERS = {"*": "*/", "/*": "*/", "{#": "#}", "<!--": "-->"}
 
 
@@ -75,14 +75,20 @@ def declared(path: Path) -> list[str]:
         path: a test file in any language.
 
     Returns:
-        Every `covers:` value of the file, in order; the closer of the
-        comment the value opens with, such as `#}` after `{#` or `-->`
-        after `<!--`, is never part of the value, written with or without
-        a space before it.
+        Every `covers:` value of the file, in order, a line holding one or
+        more separated by whitespace; the closer of the comment the line
+        opens with, such as `#}` after `{#` or `-->` after `<!--`, is never
+        part of a value, written with or without a space before it.
     """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     matches = (match for match in map(DIRECTIVE.match, text.splitlines()) if match)
-    return [match.group(2).removesuffix(CLOSERS.get(match.group(1), "")) for match in matches]
+    return [value for match in matches for value in _values(match)]
+
+
+def _values(match: re.Match[str]) -> list[str]:
+    tokens = match.group(2).split()
+    tokens[-1] = tokens[-1].removesuffix(CLOSERS.get(match.group(1), ""))
+    return [token for token in tokens if token]

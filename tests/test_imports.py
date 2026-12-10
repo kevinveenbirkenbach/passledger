@@ -82,6 +82,10 @@ FILES = {
     "pathed_getattr.py": "import sys\ngetattr(sys, 'pa' + 'th').insert(0, 'scripts')\n",
     "pathed_other.py": "from os import sys\n",
     "pathed_package.py": "__path__.append('extras')\n",
+    "pathed_prepend.py": "def test_x(monkeypatch):\n    monkeypatch.syspath_prepend('scripts')\n",
+    "pathed_pytester.py": "def test_x(pytester):\n    pytester.syspathinsert('scripts')\n",
+    "pathed_monkeypatch.py": "import sys\ndef test_x(monkeypatch):\n    monkeypatch.setattr(sys, 'path', ['scripts'])\n",
+    "pathed_patch.py": "from unittest import mock\nmock.patch('sys.path', ['scripts'])\n",
     "unpathed.py": "import sys\nprint(sys.argv)\n",
 }
 LINKS = {
@@ -238,7 +242,21 @@ class ImportGraphTest(unittest.TestCase):
                 self.assertIn(path, self.graph.unparsed)
 
     def test_file_that_may_change_the_import_path_is_unparsed(self):
-        pathed = ("insert", "alias", "from", "site", "space", "nfkc", "getattr", "other", "package")
+        pathed = (
+            "insert",
+            "alias",
+            "from",
+            "site",
+            "space",
+            "nfkc",
+            "getattr",
+            "other",
+            "package",
+            "prepend",
+            "pytester",
+            "monkeypatch",
+            "patch",
+        )
         for path in (f"pathed_{name}.py" for name in pathed):
             with self.subTest(path):
                 self.graph.closure(path, path)

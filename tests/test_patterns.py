@@ -63,5 +63,11 @@ class DeclaredTest(unittest.TestCase):
                 ],
             )
 
+    def test_every_value_of_a_line_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test_x.py"
+            path.write_text("# covers: config/app.yml config/db.yml\n<!-- covers: a.md b.md-->\n", encoding="utf-8")
+            self.assertEqual(declared(path), ["config/app.yml", "config/db.yml", "a.md", "b.md"])
+
     def test_missing_file_declares_nothing(self):
         self.assertEqual(declared(Path("/nonexistent/test_x.py")), [])

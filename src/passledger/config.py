@@ -127,13 +127,17 @@ def _rules(table: dict, kind: str, pattern_key: str, templates_key: str) -> tupl
 
 
 def _ledger(table: dict, root: Path) -> Path:
+    path = _ledger_path(table, root)
+    if inside(root, path) and not _ignored_ledger(root, path.resolve().relative_to(root.resolve()).as_posix()):
+        raise ConfigError(f"the ledger {path} lies inside the repository, so it must be a path git ignores, with its -wal, -shm and -journal files")
+    return path
+
+
+def _ledger_path(table: dict, root: Path) -> Path:
     if os.environ.get(LEDGER_ENV):
         return root / os.environ[LEDGER_ENV]
     if configured := _text(table, "ledger"):
-        path = root / configured
-        if inside(root, path) and not _ignored_ledger(root, path.resolve().relative_to(root.resolve()).as_posix()):
-            raise ConfigError("[tool.passledger] ledger inside the repository must be a path git ignores, with its -wal, -shm and -journal files")
-        return path
+        return root / configured
     cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(cache) / "passledger" / "ledger.sqlite3"
 
@@ -201,7 +205,13 @@ def load(root: Path) -> Config:
     Returns:
         The `[tool.passledger]` table as a Config; `PASSLEDGER_DB` overrides its ledger path.
     """
-    table = _table(root)
+    try:
+        return _config(root, _table(root))
+    except (AttributeError, TypeError) as exc:
+        raise ConfigError(f"[tool.passledger] holds a value of the wrong type: {exc}") from exc
+
+
+def _config(root: Path, table: dict) -> Config:
     return Config(
         root=root,
         ledger=_ledger(table, root),

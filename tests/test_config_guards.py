@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from tests.repo import ALL, CONFIG, FILES, Repo
 
@@ -22,6 +23,21 @@ class ConfigGuardTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("-wal", err)
 
+    def test_ledger_from_the_environment_inside_the_repository_must_be_ignored(self):
+        repo = Repo(FILES, CONFIG)
+        self.addCleanup(repo.close)
+        with mock.patch.dict(os.environ, {"PASSLEDGER_DB": "ledger.sqlite3"}):
+            code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("must be a path git ignores", err)
+
+    def test_suite_that_is_no_table_exits_2(self):
+        repo = Repo(FILES, '[tool.passledger]\nledger = ".ledger/ledger.sqlite3"\nsuite = ["tests/**"]\n')
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("wrong type", err)
+
     def test_absolute_python_root_exits_2(self):
         repo = Repo(FILES, CONFIG.replace('python-roots = ["."]', 'python-roots = ["/src"]'))
         self.addCleanup(repo.close)
@@ -38,6 +54,15 @@ class ConfigGuardTest(unittest.TestCase):
         done = subprocess.run(argv, capture_output=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         self.assertEqual(done.returncode, 1)
         self.assertIn(b"src/caf\xe9.py", done.stdout)
+
+    def test_lint_escapes_control_characters_of_a_path(self):
+        repo = Repo(FILES, CONFIG)
+        self.addCleanup(repo.close)
+        repo.write({"src/bad\x1b[2Jname.py": ""})
+        code, out, _ = repo.run("lint")
+        self.assertEqual(code, 1)
+        self.assertIn("src/bad\\x1b[2Jname.py", out)
+        self.assertNotIn("\x1b", out)
 
     def test_input_whose_name_is_no_utf8_is_hashed(self):
         repo = Repo(FILES, CONFIG.replace('global = ["conftest.py"]', 'global = ["conftest.py", "data/**"]'))
