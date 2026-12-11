@@ -9,7 +9,7 @@ from passledger.config import ConfigError
 
 DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S.*)")
 CLOSERS = {"*": "*/", "/*": "*/", "{#": "#}", "<!--": "-->"}
-NEAR_MISS = re.compile(r"^\s*[^\w\s'\"]+[^\w'\"]*?covers?\s*[:：]", re.IGNORECASE)
+NEAR_MISS = re.compile(r"^\s*[^\w\s'\"][^\w'\"]*?covers?\s*[:：]", re.IGNORECASE)
 
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
