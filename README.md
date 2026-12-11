@@ -119,7 +119,7 @@ JUnit test cases are assigned to a file by their `file` attribute or their suite
 
 ## Trust 🔒
 
-passledger trusts the checkout it runs in, as CI trusts the workflow files of the same commit: the `[tool.passledger]` configuration with its `base` and `base-proof`, and every test, conftest and module, are taken as written. It finds the inputs an honest change forgets, not a change written to hide its own tests. A change that points `base` at its own commit, makes `base-proof` succeed, spells an import or an import path change so the static analysis above cannot see it, or simply rewrites a test to pass, shows all of that in its own diff, so review is where it is caught. Where the selection must not depend on the change under review, run `select --all`, or give `PASSLEDGER_DB` and a `base-proof` that live outside the checkout.
+passledger trusts the checkout it runs in, as CI trusts the workflow files of the same commit: the `[tool.passledger]` configuration with its `base` and `base-proof`, and every test, conftest and module, are taken as written. It finds the inputs an honest change forgets, not a change written to hide its own tests. A change that points `base` at its own commit, makes `base-proof` succeed, spells an import or an import path change so the static analysis above cannot see it, or simply rewrites a test to pass, shows all of that in its own diff, so review is where it is caught. Where the selection must not depend on the change under review, run `select --all`: `base` and `base-proof` are read only from the checkout, so a ledger outside it, given by `PASSLEDGER_DB`, keeps its passes out of the change's reach but not the selection.
 
 ## License 📄
 

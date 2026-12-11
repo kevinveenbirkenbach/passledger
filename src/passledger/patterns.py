@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -78,14 +79,25 @@ def declared(path: Path) -> list[str]:
         Every `covers:` value of the file, in order, a line holding one or
         more separated by whitespace; the closer of the comment the line
         opens with, such as `#}` after `{#` or `-->` after `<!--`, is never
-        part of a value, written with or without a space before it.
+        part of a value, written with or without a space before it; the file
+        is read as UTF-8, or as UTF-16 or UTF-32 when it starts with their
+        byte order mark, and a UTF-8 byte order mark is dropped.
     """
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        data = path.read_bytes()
     except OSError:
         return []
+    text = data.decode(_encoding(data), errors="replace")
     matches = (match for match in map(DIRECTIVE.match, text.splitlines()) if match)
     return [value for match in matches for value in _values(match)]
+
+
+def _encoding(data: bytes) -> str:
+    if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return "utf-32"
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    return "utf-8-sig"
 
 
 def _values(match: re.Match[str]) -> list[str]:

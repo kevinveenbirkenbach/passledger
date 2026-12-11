@@ -69,5 +69,14 @@ class DeclaredTest(unittest.TestCase):
             path.write_text("# covers: config/app.yml config/db.yml\n<!-- covers: a.md b.md-->\n", encoding="utf-8")
             self.assertEqual(declared(path), ["config/app.yml", "config/db.yml", "a.md", "b.md"])
 
+    def test_a_byte_order_mark_never_hides_a_directive(self):
+        text = "# covers: data/a.yml\n"
+        encoded = {"utf-8-sig": text.encode("utf-8-sig"), "utf-16": text.encode("utf-16"), "utf-32": text.encode("utf-32")}
+        for name, data in encoded.items():
+            with self.subTest(encoding=name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "test_x.py"
+                path.write_bytes(data)
+                self.assertEqual(declared(path), ["data/a.yml"])
+
     def test_missing_file_declares_nothing(self):
         self.assertEqual(declared(Path("/nonexistent/test_x.py")), [])
