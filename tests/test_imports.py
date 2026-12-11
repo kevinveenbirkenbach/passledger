@@ -300,8 +300,11 @@ class ImportGraphTest(unittest.TestCase):
             "star/gen_only.py",
             "star/inner/__init__" + tag,
             "pkg/sub/__init__.pyd",
+            "star/gen_pkg/__init__.py",
         ]
-        for path in built:
+        others = ["hooks/plain.json", "hooks/plainer.py", "star/notes.txt"]
+        for path in built + others:
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_bytes(b"")
         (self.root / "hooks/uses.py").write_text("import plain\nimport generated\nfrom star import *\n", encoding="utf-8")
         files = dict.fromkeys([*FILES, *LINKS, "hooks/uses.py"], "blob")
@@ -313,6 +316,9 @@ class ImportGraphTest(unittest.TestCase):
                 for path in built:
                     self.assertEqual(path in closure, disk, path)
                     self.assertEqual(path in graph.unparsed, disk, path)
+                for path in others:
+                    self.assertNotIn(path, closure)
+                    self.assertNotIn(path, graph.unparsed)
 
     def test_root_package_leaves_every_file_unparsed(self):
         files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")

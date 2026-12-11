@@ -66,7 +66,9 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         counts as `unborn`; their HEAD is read without the repository-local
         variables `git rev-parse --local-env-vars` lists, which a git hook
         passes on for the outer repository, as git itself enters a
-        submodule; a HEAD git fails to read raises CalledProcessError.
+        submodule, and never from a repository above it; unborn means HEAD
+        names a branch that does not exist; any other HEAD git fails to
+        read raises CalledProcessError.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
@@ -95,19 +97,18 @@ def _heads(root: Path, repositories: list[str]) -> dict[str, str]:
 
 
 def _head(repository: Path, env: dict[str, str]) -> str:
-    commit = _verify(repository, env, "HEAD^{commit}")
-    if commit:
-        return commit
-    if _verify(repository, env, "HEAD"):
-        raise subprocess.CalledProcessError(1, ["git", "rev-parse", "--verify", "HEAD^{commit}"], stderr=b"HEAD names no readable commit")
-    return UNBORN
+    bounded = {**env, "GIT_CEILING_DIRECTORIES": os.fspath(repository.parent)}
+    commit = _quiet(repository, bounded, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    if commit.returncode == 0:
+        return os.fsdecode(commit.stdout).strip()
+    branch = _quiet(repository, bounded, "symbolic-ref", "-q", "HEAD")
+    if branch.returncode == 0 and _quiet(repository, bounded, "show-ref", "--exists", os.fsdecode(branch.stdout).strip()).returncode == 2:
+        return UNBORN
+    raise subprocess.CalledProcessError(commit.returncode, commit.args, commit.stdout, commit.stderr or b"HEAD names no readable commit")
 
 
-def _verify(repository: Path, env: dict[str, str], name: str) -> str:
-    done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", name], cwd=repository, capture_output=True, env=env)
-    if done.returncode != 1:
-        done.check_returncode()
-    return os.fsdecode(done.stdout).strip()
+def _quiet(repository: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", *args], cwd=repository, capture_output=True, env=env)
 
 
 def _flagged(root: Path) -> set[str]:

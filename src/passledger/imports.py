@@ -43,7 +43,7 @@ class ImportGraph:
         self._parsed: dict[str, tuple[ast.Module | None, bytes]] = {}
         self._binaries: dict[tuple[str, str], list[str]] = {}
         self._sources: set[str] = set()
-        self._disk: dict[str, list[str]] = {}
+        self._disk: dict[str, tuple[dict[str, list[str]], set[str]]] = {}
         for path in tree.blobs:
             if PurePosixPath(path).suffix in BINARY_SUFFIXES:
                 directory, _, name = path.rpartition("/")
@@ -79,10 +79,11 @@ class ImportGraph:
         real = self._disk_directory(directory)
         if real is None:
             return set()
+        modules, _ = self._listing(real)
         built = {
             (directory / entry).as_posix()
-            for entry in self._listing(real)
-            if _loadable(entry, name) and PurePosixPath(real, entry).as_posix() not in self.tree.blobs
+            for entry in modules.get(name, [])
+            if PurePosixPath(real, entry).as_posix() not in self.tree.blobs
         }
         self._sources |= built
         return built
@@ -93,12 +94,21 @@ class ImportGraph:
         real, _ = self.tree.resolve(directory.as_posix())
         return real
 
-    def _listing(self, real: str) -> list[str]:
+    def _listing(self, real: str) -> tuple[dict[str, list[str]], set[str]]:
         if real not in self._disk:
+            modules: dict[str, list[str]] = {}
+            packages: set[str] = set()
             try:
-                self._disk[real] = [entry.name for entry in os.scandir(self.root / real) if entry.is_file()]
+                entries = list(os.scandir(self.root / real))
             except OSError:
-                self._disk[real] = []
+                entries = []
+            for entry in entries:
+                name = entry.name.split(".")[0]
+                if entry.is_dir() and entry.name.isidentifier():
+                    packages.add(entry.name)
+                elif entry.is_file() and _loadable(entry.name, name):
+                    modules.setdefault(name, []).append(entry.name)
+            self._disk[real] = (modules, packages)
         return self._disk[real]
 
     def _foreign(self, stem: PurePosixPath) -> set[str]:
@@ -132,7 +142,8 @@ class ImportGraph:
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
         real = self._disk_directory(package)
         if real is not None:
-            names |= {entry for entry in self._listing(real) if _loadable(entry, entry.split(".")[0])}
+            modules, packages = self._listing(real)
+            names |= modules.keys() | packages
         return set().union(*(self._module_files(package, [name.split(".")[0]]) for name in names))
 
     def _basedirs(self, path: str) -> list[PurePosixPath]:

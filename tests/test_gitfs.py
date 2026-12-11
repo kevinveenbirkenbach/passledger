@@ -140,11 +140,23 @@ class WorktreeBlobsTest(unittest.TestCase):
             worktree_blobs(repo.root)
         self.assertIn("HEAD^{commit}", raised.exception.cmd)
 
-    def test_a_nested_head_naming_a_missing_commit_fails(self):
+    def test_a_nested_head_naming_an_unreadable_branch_fails(self):
+        for ref in ("1" * 40 + "\n", "garbage\n", ""):
+            with self.subTest(ref=ref):
+                repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+                self.addCleanup(repo.close)
+                repo.git("init", "-q", "-b", "main", "vendor/broken")
+                repo.write({"vendor/broken/x.py": "X = 1\n", "vendor/broken/.git/refs/heads/main": ref})
+                with self.assertRaises(subprocess.CalledProcessError) as raised:
+                    worktree_blobs(repo.root)
+                self.assertIn("HEAD^{commit}", raised.exception.cmd)
+
+    def test_a_submodule_git_rejects_never_counts_by_the_outer_head(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)
         self.addCleanup(repo.close)
-        repo.git("init", "-q", "-b", "main", "vendor/broken")
-        repo.write({"vendor/broken/x.py": "X = 1\n", "vendor/broken/.git/refs/heads/main": "1" * 40 + "\n"})
+        head = repo.git("rev-parse", "HEAD")
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{head},vendor/lib")
+        repo.write({"vendor/lib/.git/HEAD": "nonsense\n"})
         with self.assertRaises(subprocess.CalledProcessError) as raised:
             worktree_blobs(repo.root)
         self.assertIn("HEAD^{commit}", raised.exception.cmd)
