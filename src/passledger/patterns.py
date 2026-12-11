@@ -9,7 +9,7 @@ from passledger.config import ConfigError
 
 DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S.*)")
 CLOSERS = {"*": "*/", "/*": "*/", "{#": "#}", "<!--": "-->"}
-NEAR_MISS = re.compile(r"^\s*[^\w\s'\"]+\s*covers\s*:", re.IGNORECASE)
+NEAR_MISS = re.compile(r"^\s*[^\w\s'\"]+[^\w'\"]*?covers?\s*[:：]", re.IGNORECASE)
 
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
@@ -94,10 +94,12 @@ def misspelled(path: Path) -> list[int]:
         path: a test file in any language, read as `declared` reads it.
 
     Returns:
-        The 1-based numbers of the lines that open with punctuation and then
-        name `covers` and a colon in any case and spacing, such as
-        `## covers:`, `# Covers:`, `# covers :` or a `# covers:` without a
-        value, but are no directive `declared` reads.
+        The 1-based numbers of the lines that open with punctuation other
+        than a quote and, after only punctuation and whitespace, name
+        `cover` or `covers` and an ASCII or full-width colon in any case and
+        spacing, such as `## covers:`, `// @covers:`, `# - cover:`,
+        `# covers :` or a `# covers:` without a value, but are no directive
+        `declared` reads.
     """
     return [number for number, line in enumerate(_lines(path), 1) if NEAR_MISS.match(line) and not DIRECTIVE.match(line)]
 

@@ -65,13 +65,20 @@ class LintTest(unittest.TestCase):
             "/** covers: d.yml */",
             "{#- covers: e.yml -#}",
             "<!--- covers: f.yml -->",
+            "# - covers: g.yml",
+            "// @covers: h.yml",
+            " * @covers: i.yml",
+            "-- | covers: j.yml",
+            "# cover: k.yml",
+            "# covers： l.yml",
             'assert "covers:" in out',
+            "# this test covers: the parser",
             '$text = "no covers: here"',
             "*   covers: src/*.py",
         ]
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "\n".join(lines) + "\n"}, MIRROR)
         self.assertEqual(code, 1)
-        self.assertEqual([line.split(": ", 1)[0] for line in out], [f"tests/test_a.py:{n}" for n in range(2, 9)])
+        self.assertEqual([line.split(": ", 1)[0] for line in out], [f"tests/test_a.py:{n}" for n in range(2, 15)])
 
     def test_baseline_tolerates_listed_gaps_only(self):
         config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)

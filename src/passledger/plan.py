@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import shlex
 import subprocess
 from dataclasses import dataclass, field
@@ -11,6 +10,7 @@ from passledger.gitfs import (
     Tree,
     commit_blobs,
     commit_links,
+    environment,
     rev,
     worktree_blobs,
     worktree_links,
@@ -77,7 +77,7 @@ def _proves(config: Config, suite: str, sha: str) -> bool:
     argv = [token.replace("{sha}", sha).replace("{suite}", suite) for token in tokens]
     if not argv:
         raise ConfigError("base-proof names no command")
-    env = {**os.environ, LEDGER_ENV: str(config.ledger), SUITE_ENV: suite}
+    env = {**environment(config.root), LEDGER_ENV: str(config.ledger), SUITE_ENV: suite}
     try:
         proof = subprocess.run(argv, cwd=config.root, env=env, stdin=subprocess.DEVNULL, stdout=STDERR, check=False)
         return proof.returncode == 0

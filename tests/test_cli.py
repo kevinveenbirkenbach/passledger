@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 from tests.repo import ALL, CONFIG, FILES, Repo
 
@@ -400,6 +401,12 @@ class BaseProofTest(unittest.TestCase):
     def test_proof_command_receives_the_ledger_path(self):
         repo = self.repo_with_proof("sh -c 'test -f $(dirname $PASSLEDGER_DB)/../pyproject.toml'")
         self.assertEqual(repo.select(), ["tests/test_other.py"])
+
+    def test_proof_command_never_receives_a_hook_git_variable(self):
+        repo = self.repo_with_proof("sh -c 'test -z $GIT_INDEX_FILE$GIT_DIR'")
+        hook = {"GIT_INDEX_FILE": str(repo.root / ".git" / "hook-index"), "GIT_DIR": str(repo.root / ".git")}
+        with mock.patch.dict(os.environ, hook):
+            self.assertEqual(repo.select(), ["tests/test_other.py"])
 
     def test_proof_command_receives_the_base_sha(self):
         repo = self.repo_with_proof("git cat-file -e {sha}")

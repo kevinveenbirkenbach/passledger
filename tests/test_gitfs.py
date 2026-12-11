@@ -130,6 +130,18 @@ class WorktreeBlobsTest(unittest.TestCase):
                 self.assertEqual(blobs["vendor/lib"], f"160000:{head}")
                 self.assertEqual(blobs["vendor/fresh"], "160000:unborn")
 
+    def test_a_hook_index_never_hides_a_tracked_file(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        repo.write({"build/data.yml": "x: 1\n"})
+        repo.git("add", "-f", "build/data.yml")
+        repo.commit("force-add")
+        hook = {**os.environ, "GIT_INDEX_FILE": str(repo.root / ".git" / "hook-index"), "GIT_DIR": str(repo.root / ".git")}
+        subprocess.run(["git", "read-tree", "HEAD"], cwd=repo.root, env=hook, check=True)
+        subprocess.run(["git", "rm", "-q", "--cached", "build/data.yml"], cwd=repo.root, env=hook, check=True)
+        with mock.patch.dict(os.environ, hook):
+            self.assertIn("build/data.yml", worktree_blobs(repo.root))
+
     def test_a_submodule_head_git_cannot_read_fails_without_reading_the_outer_head(self):
         broken = {"vendor/lib/.git": "gitdir: ../../.git/modules/missing\n", "vendor/lib/.git/HEAD": "nonsense\n"}
         for path, text in broken.items():

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import stat
@@ -17,7 +18,27 @@ HASH_BATCH = 500
 
 
 def _git(root: Path, *args: str) -> str:
-    return os.fsdecode(subprocess.run(["git", *args], cwd=root, capture_output=True, check=True).stdout)
+    return os.fsdecode(subprocess.run(["git", *args], cwd=root, capture_output=True, check=True, env=environment(root)).stdout)
+
+
+def environment(root: Path) -> dict[str, str]:
+    """
+    Args:
+        root: the repository root.
+
+    Returns:
+        The process environment without the repository-local variables
+        `git rev-parse --local-env-vars` lists, such as the `GIT_DIR` and
+        `GIT_INDEX_FILE` a git hook passes on.
+    """
+    local = _local_names(root)
+    return {key: value for key, value in os.environ.items() if key not in local}
+
+
+@functools.cache
+def _local_names(root: Path) -> frozenset[str]:
+    names = subprocess.run(["git", "rev-parse", "--local-env-vars"], cwd=root, capture_output=True, check=True).stdout
+    return frozenset(os.fsdecode(names).split())
 
 
 def _z(output: str) -> list[str]:
@@ -63,10 +84,11 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         HEAD names, whatever the index records, and so does a git
         repository nested untracked in the working tree, which git lists
         as one directory and never as its files; one without a commit
-        counts as `unborn`; their HEAD is read without the repository-local
-        variables `git rev-parse --local-env-vars` lists, which a git hook
-        passes on for the outer repository, as git itself enters a
-        submodule, and never from a repository above it; unborn means HEAD
+        counts as `unborn`; every git call runs without the repository-local
+        variables `git rev-parse --local-env-vars` lists, such as the
+        `GIT_INDEX_FILE` and `GIT_DIR` a git hook passes on, so the
+        repository is always the one at `root`, and a nested HEAD is never
+        read from a repository above it; unborn means HEAD
         names a branch that does not exist; any other HEAD git fails to
         read raises CalledProcessError.
     """
@@ -89,10 +111,7 @@ def _submodule_heads(root: Path, blobs: dict[str, str]) -> dict[str, str]:
 
 
 def _heads(root: Path, repositories: list[str]) -> dict[str, str]:
-    if not repositories:
-        return {}
-    local = set(_git(root, "rev-parse", "--local-env-vars").split())
-    own = {key: value for key, value in os.environ.items() if key not in local}
+    own = environment(root)
     return {path: f"{GITLINK}:{_head(root / path, own)}" for path in repositories}
 
 
