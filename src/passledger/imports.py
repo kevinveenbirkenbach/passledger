@@ -70,9 +70,7 @@ class ImportGraph:
         return found
 
     def _foreign(self, stem: PurePosixPath) -> set[str]:
-        names = set(self.tree.beneath(stem.parent.as_posix()))
-        sources = (f"{stem.name}{suffix}" for suffix in HOOK_SOURCES)
-        foreign = {(stem.parent / name).as_posix() for name in sources if name in names}
+        foreign = {path for path in (f"{stem}{suffix}" for suffix in HOOK_SOURCES) if self.tree.is_file(path)}
         self._sources |= foreign
         return foreign
 
