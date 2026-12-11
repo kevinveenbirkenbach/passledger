@@ -15,6 +15,7 @@ GITLINK = "160000"
 UNBORN = "unborn"
 SYMLINK_DEPTH = 40
 HASH_BATCH = 500
+CONFIG_ENVIRONMENT = frozenset({"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"})
 
 
 def _git(root: Path, *args: str) -> str:
@@ -29,7 +30,9 @@ def environment(root: Path) -> dict[str, str]:
     Returns:
         The process environment without the repository-local variables
         `git rev-parse --local-env-vars` lists, such as the `GIT_DIR` and
-        `GIT_INDEX_FILE` a git hook passes on.
+        `GIT_INDEX_FILE` a git hook passes on, but with the configuration
+        `git -c` and `GIT_CONFIG_COUNT` pass, as git keeps it when it
+        enters another repository.
     """
     local = _local_names(root)
     return {key: value for key, value in os.environ.items() if key not in local}
@@ -38,7 +41,7 @@ def environment(root: Path) -> dict[str, str]:
 @functools.cache
 def _local_names(root: Path) -> frozenset[str]:
     names = subprocess.run(["git", "rev-parse", "--local-env-vars"], cwd=root, capture_output=True, check=True).stdout
-    return frozenset(os.fsdecode(names).split())
+    return frozenset(os.fsdecode(names).split()) - CONFIG_ENVIRONMENT
 
 
 def _z(output: str) -> list[str]:

@@ -142,6 +142,17 @@ class WorktreeBlobsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, hook):
             self.assertIn("build/data.yml", worktree_blobs(repo.root))
 
+    def test_configuration_from_the_environment_reaches_git(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        excludes = repo.root / ".git" / "extra-excludes"
+        excludes.write_text("extra.py\n")
+        repo.write({"extra.py": "X = 1\n"})
+        counted = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.excludesFile", "GIT_CONFIG_VALUE_0": str(excludes)}
+        for env in (counted, {"GIT_CONFIG_PARAMETERS": f"'core.excludesFile'='{excludes}'"}):
+            with self.subTest(env=sorted(env)), mock.patch.dict(os.environ, env):
+                self.assertNotIn("extra.py", worktree_blobs(repo.root))
+
     def test_a_submodule_head_git_cannot_read_fails_without_reading_the_outer_head(self):
         broken = {"vendor/lib/.git": "gitdir: ../../.git/modules/missing\n", "vendor/lib/.git/HEAD": "nonsense\n"}
         for path, text in broken.items():
