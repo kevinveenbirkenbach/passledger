@@ -95,10 +95,19 @@ def _heads(root: Path, repositories: list[str]) -> dict[str, str]:
 
 
 def _head(repository: Path, env: dict[str, str]) -> str:
-    done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=repository, capture_output=True, env=env)
+    commit = _verify(repository, env, "HEAD^{commit}")
+    if commit:
+        return commit
+    if _verify(repository, env, "HEAD"):
+        raise subprocess.CalledProcessError(1, ["git", "rev-parse", "--verify", "HEAD^{commit}"], stderr=b"HEAD names no readable commit")
+    return UNBORN
+
+
+def _verify(repository: Path, env: dict[str, str], name: str) -> str:
+    done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", name], cwd=repository, capture_output=True, env=env)
     if done.returncode != 1:
         done.check_returncode()
-    return os.fsdecode(done.stdout).strip() or UNBORN
+    return os.fsdecode(done.stdout).strip()
 
 
 def _flagged(root: Path) -> set[str]:

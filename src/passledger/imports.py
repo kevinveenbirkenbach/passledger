@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import os
-from importlib.machinery import all_suffixes
 from pathlib import Path, PurePosixPath
 
 from passledger.gitfs import Tree
@@ -44,6 +43,7 @@ class ImportGraph:
         self._parsed: dict[str, tuple[ast.Module | None, bytes]] = {}
         self._binaries: dict[tuple[str, str], list[str]] = {}
         self._sources: set[str] = set()
+        self._disk: dict[str, list[str]] = {}
         for path in tree.blobs:
             if PurePosixPath(path).suffix in BINARY_SUFFIXES:
                 directory, _, name = path.rpartition("/")
@@ -73,16 +73,33 @@ class ImportGraph:
         return found
 
     def _built(self, stem: PurePosixPath) -> set[str]:
-        if not self.tree.disk:
+        return self._on_disk(stem.parent, stem.name) | self._on_disk(stem, "__init__")
+
+    def _on_disk(self, directory: PurePosixPath, name: str) -> set[str]:
+        real = self._disk_directory(directory)
+        if real is None:
             return set()
-        names = [f"{place}{suffix}" for place in (stem, stem / "__init__") for suffix in all_suffixes()]
-        built = {name for name in names if self._on_disk_only(name)}
+        built = {
+            (directory / entry).as_posix()
+            for entry in self._listing(real)
+            if _loadable(entry, name) and PurePosixPath(real, entry).as_posix() not in self.tree.blobs
+        }
         self._sources |= built
         return built
 
-    def _on_disk_only(self, path: str) -> bool:
-        real, _ = self.tree.resolve(path)
-        return real is not None and real not in self.tree.blobs and os.path.isfile(self.root / real)
+    def _disk_directory(self, directory: PurePosixPath) -> str | None:
+        if not self.tree.disk:
+            return None
+        real, _ = self.tree.resolve(directory.as_posix())
+        return real
+
+    def _listing(self, real: str) -> list[str]:
+        if real not in self._disk:
+            try:
+                self._disk[real] = [entry.name for entry in os.scandir(self.root / real) if entry.is_file()]
+            except OSError:
+                self._disk[real] = []
+        return self._disk[real]
 
     def _foreign(self, stem: PurePosixPath) -> set[str]:
         foreign = {path for path in (f"{stem}{suffix}" for suffix in HOOK_SOURCES) if self.tree.is_file(path)}
@@ -113,6 +130,9 @@ class ImportGraph:
         if not self._loads(f"{package}/__init__.py") and not self._binary(package, "__init__"):
             return set()
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
+        real = self._disk_directory(package)
+        if real is not None:
+            names |= {entry for entry in self._listing(real) if _loadable(entry, entry.split(".")[0])}
         return set().union(*(self._module_files(package, [name.split(".")[0]]) for name in names))
 
     def _basedirs(self, path: str) -> list[PurePosixPath]:
@@ -189,11 +209,13 @@ class ImportGraph:
             with the file of its name beside it that an import hook loads
             or an extension module built in place comes from, a `.pyx`,
             `.pyw`, `.ipynb`, `.hy`, `.c` or `.cpp` file, and each of those
-            is unparsed too; in the working tree, a module or package
-            `__init__` file of any suffix Python's import system loads that
-            is on disk but no tree file, such as an ignored extension module
-            built in place or a generated source, counts and is unparsed,
-            whatever else of its name the tree holds;
+            is unparsed too; in the working tree, a `.py`, `.pyc`, or `.so`
+            or `.pyd` of any interpreter tag, of a module, of a package's
+            `__init__` on the way or of the file itself, and every such
+            module of a star-imported package, that is on disk but no tree
+            file, such as an ignored extension module built in place or a
+            generated source, counts and is unparsed, whatever else of its
+            name the tree holds;
             an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
@@ -273,7 +295,7 @@ class ImportGraph:
     def _packages(self, path: str) -> set[str]:
         parents = PurePosixPath(path).parents
         inits = {init for parent in parents if self._loads(init := (parent / "__init__.py").as_posix())}
-        return inits.union(*(self._binary(parent, "__init__") for parent in parents))
+        return inits.union(*(self._binary(parent, "__init__") | self._on_disk(parent, "__init__") for parent in parents))
 
     def closure(self, path: str, test: str) -> set[str]:
         """
@@ -294,7 +316,7 @@ class ImportGraph:
         """
         extra = tuple(self._sys_path(test))
         stem = PurePosixPath(path).with_suffix("")
-        seen = self._binary(stem.parent, stem.name)
+        seen = self._binary(stem.parent, stem.name) | self._on_disk(stem.parent, stem.name)
         stack = [path, *seen]
         while stack:
             current = stack.pop()
@@ -338,6 +360,10 @@ def _is_path_module(node: ast.AST) -> bool:
 
 def _fold(directory: str) -> str:
     return "" if directory == "__pycache__" else directory.removesuffix("/__pycache__")
+
+
+def _loadable(entry: str, name: str) -> bool:
+    return entry in (f"{name}.py", f"{name}.pyc") or (entry.startswith(f"{name}.") and entry.endswith((".so", ".pyd")))
 
 
 def _assigns_plugins(node: ast.AST) -> bool:

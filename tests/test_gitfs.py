@@ -140,6 +140,15 @@ class WorktreeBlobsTest(unittest.TestCase):
             worktree_blobs(repo.root)
         self.assertIn("HEAD^{commit}", raised.exception.cmd)
 
+    def test_a_nested_head_naming_a_missing_commit_fails(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        repo.git("init", "-q", "-b", "main", "vendor/broken")
+        repo.write({"vendor/broken/x.py": "X = 1\n", "vendor/broken/.git/refs/heads/main": "1" * 40 + "\n"})
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            worktree_blobs(repo.root)
+        self.assertIn("HEAD^{commit}", raised.exception.cmd)
+
     def test_names_git_would_unquote_hash_their_own_content(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)
         self.addCleanup(repo.close)

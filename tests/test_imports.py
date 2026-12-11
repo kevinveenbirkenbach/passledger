@@ -1,6 +1,5 @@
 import tempfile
 import unittest
-from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 from passledger.gitfs import Tree
@@ -293,19 +292,27 @@ class ImportGraphTest(unittest.TestCase):
         self.assertIn("hooks/hooked.pyx", self.graph.unparsed)
 
     def test_module_file_on_disk_but_no_tree_file_counts_and_is_unparsed(self):
-        built = f"hooks/plain{EXTENSION_SUFFIXES[0]}"
-        for path in (built, "hooks/generated.py"):
+        tag = ".cpython-399-other.so"
+        built = [
+            "hooks/plain" + tag,
+            "hooks/generated.py",
+            "hooks/uses" + tag,
+            "star/gen_only.py",
+            "star/inner/__init__" + tag,
+            "pkg/sub/__init__.pyd",
+        ]
+        for path in built:
             (self.root / path).write_bytes(b"")
-        (self.root / "hooks/uses.py").write_text("import plain\nimport generated\n", encoding="utf-8")
+        (self.root / "hooks/uses.py").write_text("import plain\nimport generated\nfrom star import *\n", encoding="utf-8")
         files = dict.fromkeys([*FILES, *LINKS, "hooks/uses.py"], "blob")
         for disk in (True, False):
             with self.subTest(disk=disk):
                 graph = ImportGraph(self.root, Tree(files, LINKS, self.root, disk), (".",))
-                closure = graph.closure("hooks/uses.py", "hooks/uses.py")
+                closure = graph.closure("hooks/uses.py", "hooks/uses.py") | graph.closure("pkg/sub/c.py", "pkg/sub/c.py")
                 self.assertIn("hooks/plain.py", closure)
-                for path in (built, "hooks/generated.py"):
-                    self.assertEqual(path in closure, disk)
-                    self.assertEqual(path in graph.unparsed, disk)
+                for path in built:
+                    self.assertEqual(path in closure, disk, path)
+                    self.assertEqual(path in graph.unparsed, disk, path)
 
     def test_root_package_leaves_every_file_unparsed(self):
         files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")
