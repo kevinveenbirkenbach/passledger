@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ast
+import os
+from importlib.machinery import all_suffixes
 from pathlib import Path, PurePosixPath
 
 from passledger.gitfs import Tree
@@ -67,7 +69,20 @@ class ImportGraph:
                     found.update(passed)
                     found |= self._submodule(real)
             found |= loaded or self._foreign(stem)
+            found |= self._built(stem)
         return found
+
+    def _built(self, stem: PurePosixPath) -> set[str]:
+        if not self.tree.disk:
+            return set()
+        names = [f"{place}{suffix}" for place in (stem, stem / "__init__") for suffix in all_suffixes()]
+        built = {name for name in names if self._on_disk_only(name)}
+        self._sources |= built
+        return built
+
+    def _on_disk_only(self, path: str) -> bool:
+        real, _ = self.tree.resolve(path)
+        return real is not None and real not in self.tree.blobs and os.path.isfile(self.root / real)
 
     def _foreign(self, stem: PurePosixPath) -> set[str]:
         foreign = {path for path in (f"{stem}{suffix}" for suffix in HOOK_SOURCES) if self.tree.is_file(path)}
@@ -174,7 +189,11 @@ class ImportGraph:
             with the file of its name beside it that an import hook loads
             or an extension module built in place comes from, a `.pyx`,
             `.pyw`, `.ipynb`, `.hy`, `.c` or `.cpp` file, and each of those
-            is unparsed too;
+            is unparsed too; in the working tree, a module or package
+            `__init__` file of any suffix Python's import system loads that
+            is on disk but no tree file, such as an ignored extension module
+            built in place or a generated source, counts and is unparsed,
+            whatever else of its name the tree holds;
             an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory

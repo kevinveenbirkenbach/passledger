@@ -63,8 +63,10 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         HEAD names, whatever the index records, and so does a git
         repository nested untracked in the working tree, which git lists
         as one directory and never as its files; one without a commit
-        counts as `unborn`; their HEAD is read without the `GIT_` variables
-        a git hook passes on, which name the outer repository.
+        counts as `unborn`; their HEAD is read without the repository-local
+        variables `git rev-parse --local-env-vars` lists, which a git hook
+        passes on for the outer repository, as git itself enters a
+        submodule; a HEAD git fails to read raises CalledProcessError.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
@@ -85,12 +87,17 @@ def _submodule_heads(root: Path, blobs: dict[str, str]) -> dict[str, str]:
 
 
 def _heads(root: Path, repositories: list[str]) -> dict[str, str]:
-    return {path: f"{GITLINK}:{_head(root / path)}" for path in repositories}
+    if not repositories:
+        return {}
+    local = set(_git(root, "rev-parse", "--local-env-vars").split())
+    own = {key: value for key, value in os.environ.items() if key not in local}
+    return {path: f"{GITLINK}:{_head(root / path, own)}" for path in repositories}
 
 
-def _head(repository: Path) -> str:
-    own = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=repository, capture_output=True, env=own)
+def _head(repository: Path, env: dict[str, str]) -> str:
+    done = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=repository, capture_output=True, env=env)
+    if done.returncode != 1:
+        done.check_returncode()
     return os.fsdecode(done.stdout).strip() or UNBORN
 
 

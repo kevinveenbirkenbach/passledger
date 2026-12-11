@@ -63,6 +63,13 @@ class ConfigGuardTest(unittest.TestCase):
                 repo.write({f"{root}/mypkg/helpers.py": "X = 2\n"})
                 self.assertIn("tests/test_mod.py", repo.select())
 
+    def test_unbalanced_quote_in_pytest_pythonpath_exits_2(self):
+        repo = Repo(FILES, CONFIG + "\n[tool.pytest.ini_options]\npythonpath = \"'src\"\n")
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("pytest pythonpath cannot be split", err)
+
     def test_absolute_python_root_exits_2(self):
         repo = Repo(FILES, CONFIG.replace('python-roots = ["."]', 'python-roots = ["/src"]'))
         self.addCleanup(repo.close)

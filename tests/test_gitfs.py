@@ -1,4 +1,5 @@
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -128,6 +129,16 @@ class WorktreeBlobsTest(unittest.TestCase):
                 blobs = worktree_blobs(repo.root)
                 self.assertEqual(blobs["vendor/lib"], f"160000:{head}")
                 self.assertEqual(blobs["vendor/fresh"], "160000:unborn")
+
+    def test_a_submodule_head_git_cannot_read_fails(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        head = repo.git("rev-parse", "HEAD")
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{head},vendor/lib")
+        repo.write({"vendor/lib/.git": "gitdir: ../../.git/modules/missing\n"})
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            worktree_blobs(repo.root)
+        self.assertIn("HEAD^{commit}", raised.exception.cmd)
 
     def test_names_git_would_unquote_hash_their_own_content(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)

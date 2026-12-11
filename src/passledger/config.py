@@ -104,7 +104,10 @@ def _document(root: Path) -> dict:
 def _pytest_paths(document: dict) -> tuple[str, ...]:
     pytest = document.get("tool", {}).get("pytest", {})
     values = (pytest.get("pythonpath", []), pytest.get("ini_options", {}).get("pythonpath", []))
-    return tuple(path for value in values for path in (shlex.split(value) if isinstance(value, str) else value))
+    try:
+        return tuple(path for value in values for path in (shlex.split(value) if isinstance(value, str) else value))
+    except ValueError as exc:
+        raise ConfigError(f"pytest pythonpath cannot be split: {exc}") from exc
 
 
 def _suites(table: dict) -> dict[str, tuple[str, ...]]:

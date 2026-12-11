@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 from passledger.gitfs import Tree
@@ -290,6 +291,21 @@ class ImportGraphTest(unittest.TestCase):
         for other in ("hooks/plain.yaml", "hooks/pytest.ini", "hooks/plain/schema.json"):
             self.assertNotIn(other, closure)
         self.assertIn("hooks/hooked.pyx", self.graph.unparsed)
+
+    def test_module_file_on_disk_but_no_tree_file_counts_and_is_unparsed(self):
+        built = f"hooks/plain{EXTENSION_SUFFIXES[0]}"
+        for path in (built, "hooks/generated.py"):
+            (self.root / path).write_bytes(b"")
+        (self.root / "hooks/uses.py").write_text("import plain\nimport generated\n", encoding="utf-8")
+        files = dict.fromkeys([*FILES, *LINKS, "hooks/uses.py"], "blob")
+        for disk in (True, False):
+            with self.subTest(disk=disk):
+                graph = ImportGraph(self.root, Tree(files, LINKS, self.root, disk), (".",))
+                closure = graph.closure("hooks/uses.py", "hooks/uses.py")
+                self.assertIn("hooks/plain.py", closure)
+                for path in (built, "hooks/generated.py"):
+                    self.assertEqual(path in closure, disk)
+                    self.assertEqual(path in graph.unparsed, disk)
 
     def test_root_package_leaves_every_file_unparsed(self):
         files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")
