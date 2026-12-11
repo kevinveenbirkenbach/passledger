@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 from passledger.gitfs import Tree
 
 BINARY_SUFFIXES = {".so", ".pyd", ".pyc"}
+HOOK_SOURCES = (".pyx", ".pyw", ".ipynb", ".hy", ".c", ".cpp")
 IMPORT_PATH_NAMES = (
     "sys.path",
     "meta_path",
@@ -69,9 +70,9 @@ class ImportGraph:
         return found
 
     def _foreign(self, stem: PurePosixPath) -> set[str]:
-        prefix = f"{stem.name}."
-        names = self.tree.beneath(stem.parent.as_posix())
-        foreign = {(stem.parent / name).as_posix() for name in names if name.startswith(prefix) and "/" not in name}
+        names = set(self.tree.beneath(stem.parent.as_posix()))
+        sources = (f"{stem.name}{suffix}" for suffix in HOOK_SOURCES)
+        foreign = {(stem.parent / name).as_posix() for name in sources if name in names}
         self._sources |= foreign
         return foreign
 
@@ -172,10 +173,10 @@ class ImportGraph:
             a binary passed as `path` is never parsed, so it names nothing
             and is added to `unparsed`, since its own imports are unknown;
             a module found neither as source, package nor binary counts
-            with every other file of its name beside it, such as a `.pyx`,
-            `.ipynb` or `.hy` file an import hook loads or the source of an
-            extension module built in place, and each of those is
-            unparsed too;
+            with the file of its name beside it that an import hook loads
+            or an extension module built in place comes from, a `.pyx`,
+            `.pyw`, `.ipynb`, `.hy`, `.c` or `.cpp` file, and each of those
+            is unparsed too;
             an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
