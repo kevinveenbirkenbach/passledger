@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from passledger.config import Config, ConfigError, inside
-from passledger.patterns import declared, matcher, select
+from passledger.patterns import declared, matcher, misspelled, select
 
 
 def _text(config: Config, path: str) -> str:
@@ -71,11 +71,16 @@ def covers_findings(config: Config, files: set[str]) -> list[str]:
         files: every path of the working tree.
 
     Returns:
-        One line per `covers:` value of any suite's test that matches no file.
+        One line per `covers:` value of any suite's test that matches no file,
+        and per line of such a test that names `covers:` but is no directive.
     """
     findings = []
     tests = select({glob for globs in config.suites.values() for glob in globs}, files)
     for test in (test for test in tests if inside(config.root, config.root / test)):
+        findings += [
+            f"{test}:{number}: names covers: but is no directive; write a recognised prefix, covers: and its values on one line"
+            for number in misspelled(config.root / test)
+        ]
         for value in declared(config.root / test):
             pattern = matcher(value)
             if not any(pattern.search(path) for path in files):

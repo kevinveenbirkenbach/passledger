@@ -9,6 +9,7 @@ from passledger.config import ConfigError
 
 DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S.*)")
 CLOSERS = {"*": "*/", "/*": "*/", "{#": "#}", "<!--": "-->"}
+NEAR_MISS = re.compile(r"^\s*[^\w\s'\"]+\s*covers\s*:", re.IGNORECASE)
 
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
@@ -83,13 +84,30 @@ def declared(path: Path) -> list[str]:
         is read as UTF-8, or as UTF-16 or UTF-32 when it starts with their
         byte order mark, and a UTF-8 byte order mark is dropped.
     """
+    matches = (match for match in map(DIRECTIVE.match, _lines(path)) if match)
+    return [value for match in matches for value in _values(match)]
+
+
+def misspelled(path: Path) -> list[int]:
+    """
+    Args:
+        path: a test file in any language, read as `declared` reads it.
+
+    Returns:
+        The 1-based numbers of the lines that open with punctuation and then
+        name `covers` and a colon in any case and spacing, such as
+        `## covers:`, `# Covers:`, `# covers :` or a `# covers:` without a
+        value, but are no directive `declared` reads.
+    """
+    return [number for number, line in enumerate(_lines(path), 1) if NEAR_MISS.match(line) and not DIRECTIVE.match(line)]
+
+
+def _lines(path: Path) -> list[str]:
     try:
         data = path.read_bytes()
     except OSError:
         return []
-    text = data.decode(_encoding(data), errors="replace")
-    matches = (match for match in map(DIRECTIVE.match, text.splitlines()) if match)
-    return [value for match in matches for value in _values(match)]
+    return data.decode(_encoding(data), errors="replace").splitlines()
 
 
 def _encoding(data: bytes) -> str:

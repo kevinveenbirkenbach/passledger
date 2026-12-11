@@ -55,6 +55,24 @@ class LintTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out, ["tests/test_x.py: covers: nowhere/*.yml matches no file"])
 
+    def test_a_covers_line_that_is_no_directive_fails_with_its_line(self):
+        lines = [
+            "# covers: src/*.py",
+            "## covers: a.yml",
+            "# Covers: b.yml",
+            "# covers : c.yml",
+            "# covers:",
+            "/** covers: d.yml */",
+            "{#- covers: e.yml -#}",
+            "<!--- covers: f.yml -->",
+            'assert "covers:" in out',
+            '$text = "no covers: here"',
+            "*   covers: src/*.py",
+        ]
+        code, out = self.lint({"src/a.py": "", "tests/test_a.py": "\n".join(lines) + "\n"}, MIRROR)
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(": ", 1)[0] for line in out], [f"tests/test_a.py:{n}" for n in range(2, 9)])
+
     def test_baseline_tolerates_listed_gaps_only(self):
         config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)
         code, out = self.lint({"src/a.py": "", "src/b.py": "", "baseline.txt": "src/a.py\n"}, config)
