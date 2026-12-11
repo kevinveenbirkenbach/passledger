@@ -104,7 +104,7 @@ def _head(repository: Path, env: dict[str, str]) -> str:
     branch = _quiet(repository, bounded, "symbolic-ref", "-q", "HEAD")
     if branch.returncode == 0 and _quiet(repository, bounded, "show-ref", "--exists", os.fsdecode(branch.stdout).strip()).returncode == 2:
         return UNBORN
-    raise subprocess.CalledProcessError(commit.returncode, commit.args, commit.stdout, commit.stderr or b"HEAD names no readable commit")
+    raise subprocess.CalledProcessError(commit.returncode, commit.args, commit.stdout, commit.stderr)
 
 
 def _quiet(repository: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[bytes]:

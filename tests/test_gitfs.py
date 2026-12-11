@@ -130,15 +130,16 @@ class WorktreeBlobsTest(unittest.TestCase):
                 self.assertEqual(blobs["vendor/lib"], f"160000:{head}")
                 self.assertEqual(blobs["vendor/fresh"], "160000:unborn")
 
-    def test_a_submodule_head_git_cannot_read_fails(self):
-        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
-        self.addCleanup(repo.close)
-        head = repo.git("rev-parse", "HEAD")
-        repo.git("update-index", "--add", "--cacheinfo", f"160000,{head},vendor/lib")
-        repo.write({"vendor/lib/.git": "gitdir: ../../.git/modules/missing\n"})
-        with self.assertRaises(subprocess.CalledProcessError) as raised:
-            worktree_blobs(repo.root)
-        self.assertIn("HEAD^{commit}", raised.exception.cmd)
+    def test_a_submodule_head_git_cannot_read_fails_without_reading_the_outer_head(self):
+        broken = {"vendor/lib/.git": "gitdir: ../../.git/modules/missing\n", "vendor/lib/.git/HEAD": "nonsense\n"}
+        for path, text in broken.items():
+            with self.subTest(path=path):
+                repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+                self.addCleanup(repo.close)
+                head = repo.git("rev-parse", "HEAD")
+                repo.git("update-index", "--add", "--cacheinfo", f"160000,{head},vendor/lib")
+                repo.write({path: text})
+                self._assert_head_read_fails(repo)
 
     def test_a_nested_head_naming_an_unreadable_branch_fails(self):
         for ref in ("1" * 40 + "\n", "garbage\n", ""):
@@ -147,16 +148,9 @@ class WorktreeBlobsTest(unittest.TestCase):
                 self.addCleanup(repo.close)
                 repo.git("init", "-q", "-b", "main", "vendor/broken")
                 repo.write({"vendor/broken/x.py": "X = 1\n", "vendor/broken/.git/refs/heads/main": ref})
-                with self.assertRaises(subprocess.CalledProcessError) as raised:
-                    worktree_blobs(repo.root)
-                self.assertIn("HEAD^{commit}", raised.exception.cmd)
+                self._assert_head_read_fails(repo)
 
-    def test_a_submodule_git_rejects_never_counts_by_the_outer_head(self):
-        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
-        self.addCleanup(repo.close)
-        head = repo.git("rev-parse", "HEAD")
-        repo.git("update-index", "--add", "--cacheinfo", f"160000,{head},vendor/lib")
-        repo.write({"vendor/lib/.git/HEAD": "nonsense\n"})
+    def _assert_head_read_fails(self, repo):
         with self.assertRaises(subprocess.CalledProcessError) as raised:
             worktree_blobs(repo.root)
         self.assertIn("HEAD^{commit}", raised.exception.cmd)
