@@ -95,7 +95,9 @@ FILES = {
     "unpathed.py": "import sys\nprint(sys.argv)\n",
     "unpathed_local.py": "def find(meta_path, syspathinsert=None):\n    addsitedir = meta_path\n    return addsitedir\n",
     "unpathed_child.py": "import os\nENV = {**os.environ, 'PYTHONPATH': 'scripts'}\nPYTHONPATH = 'scripts'\n",
-    "unpathed_walk.py": "import pkgutil\nNAMES = [info.name for info in pkgutil.walk_packages(__path__, prefix='x.')]\n",
+    "pathed_walk.py": "import pkgutil\nNAMES = [info.name for info in pkgutil.walk_packages(__path__, prefix='x.')]\n",
+    "pathed_def_package.py": "import functools\n@functools.cache\ndef __path__():\n    return ['extras']\n",
+    "unpathed_list.py": "import pkgutil\nNAMES = [info.name for info in pkgutil.iter_modules(__path__, prefix='x.')]\n",
     "unpathed_iterate.py": "import mod\nDIRS = [entry for entry in mod.__path__]\nfor entry in __path__:\n    print(entry)\n",
     "hooks/user.py": "import hooked\nimport plain\nimport pytest\nfrom plain import schema\n",
     "hooks/pytest.ini": "[pytest]\n",
@@ -278,6 +280,8 @@ class ImportGraphTest(unittest.TestCase):
             "extend",
             "listed",
             "string_package",
+            "walk",
+            "def_package",
         )
         for path in (f"pathed_{name}.py" for name in pathed):
             with self.subTest(path):
@@ -289,7 +293,7 @@ class ImportGraphTest(unittest.TestCase):
         self.assertEqual(self.graph.unparsed, set())
 
     def test_reading_or_naming_import_path_words_stays_parsed(self):
-        for name in ("local", "child", "walk", "iterate"):
+        for name in ("local", "child", "list", "iterate"):
             path = f"unpathed_{name}.py"
             with self.subTest(path):
                 self.graph.closure(path, path)

@@ -18,7 +18,7 @@ IMPORT_PATH_NAMES = (
     "syspathinsert",
 )
 PACKAGE_PATH = "__path__"
-PACKAGE_PATH_READERS = {"walk_packages", "iter_modules"}
+PACKAGE_PATH_READERS = {"iter_modules"}
 BINDING_NODES = (ast.Name, ast.arg, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal)
 PATH_MODULES = {"sys", "site"}
 PATH_ATTRIBUTES = {"path", "__dict__"}
@@ -251,7 +251,8 @@ class ImportGraph:
             a keyword or a string constant but not as the name of a
             variable, argument, function or class, using a package's
             `__path__` other than by iterating it or passing it to
-            `pkgutil.walk_packages` or `pkgutil.iter_modules`, reaching `path` or
+            `pkgutil.iter_modules`, naming `__path__` as a function, class,
+            argument or global included, reaching `path` or
             `__dict__` of `sys` or `site`, passing either to any call,
             importing from either or importing either from another module
             or under another name, is added to `unparsed`, and so
@@ -361,7 +362,7 @@ def _uses_package_path(tree: ast.Module) -> bool:
         if _is_package_path(node):
             if id(node) not in reads:
                 return True
-        elif any(PACKAGE_PATH in text for text in _named(node)):
+        elif any(PACKAGE_PATH in text for text in _strings(node)):
             return True
     return False
 
