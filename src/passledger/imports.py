@@ -14,11 +14,12 @@ IMPORT_PATH_NAMES = (
     "path_hooks",
     "path_importer_cache",
     "addsitedir",
-    "PYTHONPATH",
-    "__path__",
     "syspath_prepend",
     "syspathinsert",
 )
+PACKAGE_PATH = "__path__"
+PACKAGE_PATH_READERS = {"walk_packages", "iter_modules"}
+BINDING_NODES = (ast.Name, ast.arg, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal)
 PATH_MODULES = {"sys", "site"}
 PATH_ATTRIBUTES = {"path", "__dict__"}
 
@@ -245,9 +246,12 @@ class ImportGraph:
             anywhere else in it too, or that names `__getattr__` other than
             as a method a class body defines, or that may change where
             Python imports from, naming `sys.path`, `meta_path`,
-            `path_hooks`, `path_importer_cache`, `addsitedir`, `PYTHONPATH`,
-            `__path__` or pytest's `syspath_prepend` or `syspathinsert` in
-            an identifier or a string constant, reaching `path` or
+            `path_hooks`, `path_importer_cache`, `addsitedir` or pytest's
+            `syspath_prepend` or `syspathinsert` in an attribute, an import,
+            a keyword or a string constant but not as the name of a
+            variable, argument, function or class, using a package's
+            `__path__` other than by iterating it or passing it to
+            `pkgutil.walk_packages` or `pkgutil.iter_modules`, reaching `path` or
             `__dict__` of `sys` or `site`, passing either to any call,
             importing from either or importing either from another module
             or under another name, is added to `unparsed`, and so
@@ -340,9 +344,44 @@ class ImportGraph:
 
 
 def _changes_import_path(tree: ast.Module) -> bool:
-    if any(_mentions(tree, name) for name in IMPORT_PATH_NAMES):
+    if any(name in text for node in ast.walk(tree) for text in _named(node) for name in IMPORT_PATH_NAMES):
+        return True
+    if _uses_package_path(tree):
         return True
     return any(_reaches_path_module(node) for node in ast.walk(tree))
+
+
+def _named(node: ast.AST) -> list[str]:
+    return [] if isinstance(node, BINDING_NODES) else _strings(node)
+
+
+def _uses_package_path(tree: ast.Module) -> bool:
+    reads = _package_path_reads(tree)
+    for node in ast.walk(tree):
+        if _is_package_path(node):
+            if id(node) not in reads:
+                return True
+        elif any(PACKAGE_PATH in text for text in _named(node)):
+            return True
+    return False
+
+
+def _is_package_path(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Name) and node.id == PACKAGE_PATH) or (isinstance(node, ast.Attribute) and node.attr == PACKAGE_PATH)
+
+
+def _package_path_reads(tree: ast.Module) -> set[int]:
+    reads: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            reads.add(id(node.iter))
+        elif isinstance(node, ast.Call) and _reads_package_path(node.func):
+            reads.update(id(arg) for arg in (*node.args, *(keyword.value for keyword in node.keywords)))
+    return reads
+
+
+def _reads_package_path(func: ast.expr) -> bool:
+    return isinstance(func, ast.Attribute) and func.attr in PACKAGE_PATH_READERS and isinstance(func.value, ast.Name) and func.value.id == "pkgutil"
 
 
 def _reaches_path_module(node: ast.AST) -> bool:

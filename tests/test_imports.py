@@ -87,7 +87,16 @@ FILES = {
     "pathed_pytester.py": "def test_x(pytester):\n    pytester.syspathinsert('scripts')\n",
     "pathed_monkeypatch.py": "import sys\ndef test_x(monkeypatch):\n    monkeypatch.setattr(sys, 'path', ['scripts'])\n",
     "pathed_patch.py": "from unittest import mock\nmock.patch('sys.path', ['scripts'])\n",
+    "pathed_meta.py": "import sys\nsys.meta_path.insert(0, object())\n",
+    "pathed_alias_package.py": "paths = __path__\npaths.append('extras')\n",
+    "pathed_extend.py": "import pkgutil\n__path__ = pkgutil.extend_path(__path__, __name__)\n",
+    "pathed_listed.py": "import mod\nmod.register(list(mod.__path__))\n",
+    "pathed_string_package.py": "import mod\ngetattr(mod, '__path__').append('extras')\n",
     "unpathed.py": "import sys\nprint(sys.argv)\n",
+    "unpathed_local.py": "def find(meta_path, syspathinsert=None):\n    addsitedir = meta_path\n    return addsitedir\n",
+    "unpathed_child.py": "import os\nENV = {**os.environ, 'PYTHONPATH': 'scripts'}\nPYTHONPATH = 'scripts'\n",
+    "unpathed_walk.py": "import pkgutil\nNAMES = [info.name for info in pkgutil.walk_packages(__path__, prefix='x.')]\n",
+    "unpathed_iterate.py": "import mod\nDIRS = [entry for entry in mod.__path__]\nfor entry in __path__:\n    print(entry)\n",
     "hooks/user.py": "import hooked\nimport plain\nimport pytest\nfrom plain import schema\n",
     "hooks/pytest.ini": "[pytest]\n",
     "hooks/plain/schema.json": "{}\n",
@@ -264,6 +273,11 @@ class ImportGraphTest(unittest.TestCase):
             "pytester",
             "monkeypatch",
             "patch",
+            "meta",
+            "alias_package",
+            "extend",
+            "listed",
+            "string_package",
         )
         for path in (f"pathed_{name}.py" for name in pathed):
             with self.subTest(path):
@@ -273,6 +287,13 @@ class ImportGraphTest(unittest.TestCase):
     def test_plain_sys_import_stays_parsed(self):
         self.graph.closure("unpathed.py", "unpathed.py")
         self.assertEqual(self.graph.unparsed, set())
+
+    def test_reading_or_naming_import_path_words_stays_parsed(self):
+        for name in ("local", "child", "walk", "iterate"):
+            path = f"unpathed_{name}.py"
+            with self.subTest(path):
+                self.graph.closure(path, path)
+                self.assertNotIn(path, self.graph.unparsed)
 
     def test_getattr_method_of_a_class_stays_parsed(self):
         self.graph.closure("method_getattr.py", "method_getattr.py")
