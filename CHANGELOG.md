@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.2] - 2026-12-12
+
+Changed:
+
+- Python: a child process's *PYTHONPATH* is a named limit, not a trigger
+
+Fixed:
+
+- Python: a local name like *meta_path* no longer makes a test always run
+- Python: iterating *__path__* or *pkgutil.iter_modules* stays selectable
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): import-path narrowing
+
 ## [0.1.1] - 2026-12-12
 
 First release of passledger: run only the test files whose inputs changed
