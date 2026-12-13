@@ -64,6 +64,27 @@ def ignored(root: Path, path: str) -> bool:
     return True
 
 
+def ignored_paths(root: Path, paths: set[str]) -> set[str]:
+    """
+    Args:
+        root: the repository root.
+        paths: repository-relative paths.
+
+    Returns:
+        Those git ignores, asked in one call; a tracked path never counts as
+        ignored, and a path is never read as a pathspec.
+    """
+    if not paths:
+        return set()
+    listed = "".join(f"./{path}\0" for path in sorted(paths))
+    done = subprocess.run(
+        ["git", "check-ignore", "--stdin", "-z"], cwd=root, input=os.fsencode(listed), capture_output=True, env=environment(root)
+    )
+    if done.returncode > 1:
+        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
+    return {path.removeprefix("./") for path in _z(os.fsdecode(done.stdout))}
+
+
 def toplevel(start: Path) -> Path:
     return Path(_git(start, "rev-parse", "--show-toplevel").strip())
 

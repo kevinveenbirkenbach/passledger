@@ -75,7 +75,7 @@ def covers_findings(config: Config, files: set[str]) -> list[str]:
         and per line of such a test that names `covers:` but is no directive.
     """
     findings = []
-    tests = select({glob for globs in config.suites.values() for glob in globs}, files)
+    tests = select({glob for suite in config.suites.values() for glob in suite.tests}, files)
     for test in (test for test in tests if inside(config.root, config.root / test)):
         findings += [
             f"{test}:{number}: names covers: but is no directive; write a recognised prefix, covers: and its values on one line"

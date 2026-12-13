@@ -10,7 +10,7 @@ from passledger import __version__
 from passledger.config import CONFIG_FILE, Config
 from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
-from passledger.patterns import declared, select
+from passledger.patterns import declared, matcher, select
 
 ALWAYS = "always-"
 
@@ -35,6 +35,7 @@ class Inputs:
         self.sources = self._mirror_sources()
         self.graph = ImportGraph(config.root, tree, config.python_roots)
         self._matches: dict[tuple[str, ...], tuple[str, ...]] = {}
+        self._every: dict[tuple[str, ...], bool] = {}
         self._needs: dict[str, Needs] = {}
 
     def _mirror_sources(self) -> dict[str, list[str]]:
@@ -57,6 +58,20 @@ class Inputs:
         if values not in self._matches:
             self._matches[values] = tuple(sorted(self.tree.inputs(set(select(values, self.files)))))
         return self._matches[values]
+
+    def selects_every(self, values: tuple[str, ...]) -> bool:
+        """
+        Args:
+            values: globs or `re:` expressions.
+
+        Returns:
+            Whether they match every path of the tree, judged once per values
+            by a check that stops at the first path none of them matches.
+        """
+        if values not in self._every:
+            compiled = [matcher(value) for value in values]
+            self._every[values] = bool(compiled) and all(any(pattern.search(path) for pattern in compiled) for path in self.files)
+        return self._every[values]
 
     def _patterns(self, test: str) -> tuple[str, ...]:
         values = declared(self.config.root / test)

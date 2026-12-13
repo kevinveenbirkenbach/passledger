@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from collections import Counter
+from typing import NamedTuple
+
+from passledger.config import Config
+from passledger.fingerprint import Inputs
+from passledger.gitfs import Tree, worktree_blobs, worktree_links
+from passledger.observe.propose import Proposer, reduced, rendered
+from passledger.observe.run import Recording, record
+from passledger.plan import candidates
+
+EVERY_FILE = ("**",)
+
+
+class Result(NamedTuple):
+    """
+    Args:
+        test: a repository-relative test file.
+        reasons: why its run cannot be recorded, each with a few details;
+            empty when it can.
+        values: the covers values its recording proposes; under a check, the
+            values of the directive that would fix its inputs, or nothing
+            when they hold every read.
+        outside: under a check, the proposed values its inputs do not cover.
+    """
+
+    test: str
+    reasons: dict[str, list[str]]
+    values: tuple[str, ...]
+    outside: tuple[str, ...]
+
+
+class Observation(NamedTuple):
+    """
+    Args:
+        results: one per observed test file, in path order.
+        ignored: label of each allowlisted probe to how many of its events
+            the recordings ignored.
+        passed_over: the Python test files of the scope left unobserved:
+            those whose inputs are narrower than every file, or under a
+            check those whose inputs select every file, which no read can leave.
+    """
+
+    results: list[Result]
+    ignored: Counter[str]
+    passed_over: int
+
+
+def observe(config: Config, suite: str, scope: list[str], check: bool) -> Observation:
+    """
+    Args:
+        config: the repository's configuration.
+        suite: the suite to observe.
+        scope: paths the run is limited to; empty means the whole suite.
+        check: check the test files with narrower inputs instead of
+            proposing for those whose inputs select every file.
+
+    Returns:
+        A recording of every chosen Python test file of the suite, turned
+        into covers values: a proposal for a test file whose effective
+        inputs, its covers values or else its default rule, select every
+        file, or under a check whether a recorded read lies outside the
+        inputs a test file declares; a test file whose recording proposes
+        nothing beyond its own inputs is proposed its own path.
+    """
+    tracked = worktree_blobs(config.root)
+    inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
+    tests = [test for test in candidates(config, suite, inputs.files, scope) if test.endswith(".py")]
+    chosen = [test for test in tests if inputs.selects_every(inputs.of(test).patterns) != check]
+    recordings = record(config, suite, chosen)
+    proposer = Proposer(inputs, recordings.values())
+    results = [_result(proposer, test, recording, check) for test, recording in recordings.items()]
+    ignored = sum((Counter(recording.ignored) for recording in recordings.values()), Counter())
+    return Observation(results, ignored, len(tests) - len(chosen))
+
+
+def _result(proposer: Proposer, test: str, recording: Recording, check: bool) -> Result:
+    if recording.reasons:
+        return Result(test, recording.reasons, EVERY_FILE if check else (), ())
+    needs = proposer.inputs.of(test)
+    requirements = proposer.requirements(recording.accesses, set(needs.own))
+    if check:
+        outside = proposer.uncovered(requirements, needs)
+        fix = tuple(proposer.fix(needs, outside)) if outside else ()
+        return Result(test, {}, fix, tuple(rendered(reduced(outside))))
+    values = rendered(reduced(requirements))
+    return Result(test, {}, tuple(values if values else rendered({(test, False)})), ())
+
+
+def proposed(observation: Observation) -> list[Result]:
+    """
+    Args:
+        observation: what `observe` found while proposing.
+
+    Returns:
+        The results whose proposal is narrower than every file, the ones
+        `--write` declares.
+    """
+    return [result for result in observation.results if not result.reasons and result.values != EVERY_FILE]
+
+
+def lines(observation: Observation, check: bool) -> list[str]:
+    """
+    Args:
+        observation: what `observe` found.
+        check: whether it checked rather than proposed.
+
+    Returns:
+        One line per proposal or unrecordable test file, or under a check per
+        test file that fails it, ending in the directive that would fix it.
+    """
+    found = []
+    for result in observation.results:
+        if check and not result.values:
+            continue
+        line = f"{result.test}: {_finding(result, check)}"
+        found.append(f"{line}; fix: # covers: {' '.join(result.values)}" if check else line)
+    return found
+
+
+def _finding(result: Result, check: bool) -> str:
+    if result.reasons:
+        details = "; ".join(f"{reason} ({items[0]})" for reason, items in sorted(result.reasons.items()))
+        return f"unrecordable: {details}"
+    if check:
+        return f"reads outside its inputs: {' '.join(result.outside)}"
+    return f"covers: {' '.join(result.values)}"
+
+
+def summary(observation: Observation, suite: str, check: bool) -> str:
+    """
+    Args:
+        observation: what `observe` found.
+        suite: the suite it observed.
+        check: whether it checked rather than proposed.
+
+    Returns:
+        The counts of the run, every ignored probe with its events included.
+    """
+    results = observation.results
+    unrecordable = sum(1 for result in results if result.reasons)
+    if check:
+        outside = sum(1 for result in results if result.outside)
+        head = f"checked {len(results)} test files: {outside} read outside their inputs, {unrecordable} unrecordable"
+    else:
+        head = f"observed {len(results)} test files: {len(proposed(observation))} narrower proposals, {unrecordable} unrecordable"
+    probes = ", ".join(f"{label} {count}" for label, count in sorted(observation.ignored.items()))
+    ignored = f"{sum(observation.ignored.values())} ignored probe events" + (f" ({probes})" if probes else "")
+    return f"passledger: {suite}: {head}, {observation.passed_over} passed over; {ignored}"

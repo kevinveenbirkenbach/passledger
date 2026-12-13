@@ -8,6 +8,7 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from passledger.gitfs import ignored
 
@@ -64,11 +65,22 @@ def _fill(template: str, fields: dict[str, str | None]) -> str:
         raise ConfigError(f"template {template!r}: {exc!r}") from exc
 
 
+class Suite(NamedTuple):
+    """
+    Args:
+        tests: globs of the suite's test files.
+        runner_args: the pytest arguments `observe` runs each of its test files with.
+    """
+
+    tests: tuple[str, ...]
+    runner_args: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class Config:
     root: Path
     ledger: Path
-    suites: dict[str, tuple[str, ...]]
+    suites: dict[str, Suite]
     mirrors: tuple[Rule, ...]
     defaults: tuple[Rule, ...]
     global_inputs: tuple[str, ...]
@@ -110,13 +122,13 @@ def _pytest_paths(document: dict) -> tuple[str, ...]:
         raise ConfigError(f"pytest pythonpath cannot be split: {exc}") from exc
 
 
-def _suites(table: dict) -> dict[str, tuple[str, ...]]:
+def _suites(table: dict) -> dict[str, Suite]:
     suites = {}
     for suite in table.get("suite", []):
         name = suite.get("name")
         if not isinstance(name, str):
             raise ConfigError("[[tool.passledger.suite]] needs a name")
-        suites[name] = _strings(suite, "tests")
+        suites[name] = Suite(_strings(suite, "tests"), _strings(suite, "runner-args"))
     return suites
 
 

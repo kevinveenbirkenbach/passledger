@@ -15,7 +15,7 @@
       makeWrapperArgs = [ "--prefix" "PATH" ":" "${pkgs.git}/bin" ];
     };
     devShells.${system}.default = pkgs.mkShell {
-      packages = [ pkgs.python3 pkgs.ruff pkgs.git ];
+      packages = [ (pkgs.python3.withPackages (ps: [ ps.pytest ])) pkgs.ruff pkgs.git ];
     };
   };
 }

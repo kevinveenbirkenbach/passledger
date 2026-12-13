@@ -1,0 +1,22 @@
+from __future__ import annotations
+
+from typing import Any
+
+from passledger.observe.recorder import Recorder
+
+RECORDER = Recorder.from_environment()
+
+
+def pytest_collectreport(report: Any) -> None:
+    if RECORDER is not None:
+        RECORDER.collected(report)
+
+
+def pytest_runtest_logreport(report: Any) -> None:
+    if RECORDER is not None:
+        RECORDER.reported(report)
+
+
+def pytest_sessionfinish(session: Any, exitstatus: Any) -> None:
+    if RECORDER is not None:
+        RECORDER.finish(int(session.testscollected), int(exitstatus))
