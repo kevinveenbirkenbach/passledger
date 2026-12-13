@@ -8,6 +8,7 @@ from passledger.fingerprint import Inputs
 from passledger.gitfs import Tree, worktree_blobs, worktree_links
 from passledger.observe.propose import Proposer, reduced, rendered
 from passledger.observe.run import Recording, record
+from passledger.patterns import reasoned
 from passledger.plan import candidates
 
 EVERY_FILE = ("**",)
@@ -38,8 +39,9 @@ class Observation(NamedTuple):
         ignored: label of each allowlisted probe to how many of its events
             the recordings ignored.
         passed_over: the Python test files of the scope left unobserved:
-            those whose inputs are narrower than every file, or under a
-            check those whose inputs select every file, which no read can leave.
+            those whose inputs are narrower than every file or whose covers
+            line gives a reason, or under a check those whose inputs select
+            every file, which no read can leave.
     """
 
     results: list[Result]
@@ -60,19 +62,26 @@ def observe(config: Config, suite: str, scope: list[str], check: bool) -> Observ
         A recording of every chosen Python test file of the suite, turned
         into covers values: a proposal for a test file whose effective
         inputs, its covers values or else its default rule, select every
-        file, or under a check whether a recorded read lies outside the
+        file and whose covers line gives no reason, or under a check whether a recorded read lies outside the
         inputs a test file declares; a test file whose recording proposes
         nothing beyond its own inputs is proposed its own path.
     """
     tracked = worktree_blobs(config.root)
     inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
     tests = [test for test in candidates(config, suite, inputs.files, scope) if test.endswith(".py")]
-    chosen = [test for test in tests if inputs.selects_every(inputs.of(test).patterns) != check]
+    chosen = [test for test in tests if _chosen(inputs, test, check)]
     recordings = record(config, suite, chosen)
     proposer = Proposer(inputs, recordings.values())
     results = [_result(proposer, test, recording, check) for test, recording in recordings.items()]
     ignored = sum((Counter(recording.ignored) for recording in recordings.values()), Counter())
     return Observation(results, ignored, len(tests) - len(chosen))
+
+
+def _chosen(inputs: Inputs, test: str, check: bool) -> bool:
+    every = inputs.selects_every(inputs.patterns(test))
+    if check:
+        return not every
+    return every and not reasoned(inputs.config.root / test)
 
 
 def _result(proposer: Proposer, test: str, recording: Recording, check: bool) -> Result:

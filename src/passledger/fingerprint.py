@@ -73,7 +73,16 @@ class Inputs:
             self._every[values] = bool(compiled) and all(any(pattern.search(path) for pattern in compiled) for path in self.files)
         return self._every[values]
 
-    def _patterns(self, test: str) -> tuple[str, ...]:
+    def patterns(self, test: str) -> tuple[str, ...]:
+        """
+        Args:
+            test: a repository-relative test file.
+
+        Returns:
+            Its effective inputs, without its own paths and the global
+            inputs: its `covers:` values, or those of the first matching
+            default rule when it declares none, sorted.
+        """
         values = declared(self.config.root / test)
         if not values:
             values = next((expanded for rule in self.config.defaults if (expanded := rule.expand(test))), ())
@@ -110,7 +119,7 @@ class Inputs:
             parsed = not own & self.graph.unparsed
             if test.endswith(".py"):
                 own |= self.graph.stored_compiled
-            self._needs[test] = Needs(self._patterns(test), tuple(sorted(self.tree.inputs(own))), parsed)
+            self._needs[test] = Needs(self.patterns(test), tuple(sorted(self.tree.inputs(own))), parsed)
         return self._needs[test]
 
 

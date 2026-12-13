@@ -14,10 +14,10 @@ from xml.etree.ElementTree import ParseError
 from passledger import __version__
 from passledger.config import Config, ConfigError, load
 from passledger.fingerprint import ALWAYS
-from passledger.gitfs import toplevel, worktree_blobs
+from passledger.gitfs import toplevel
 from passledger.ledger import Ledger
 from passledger.ledger.junit import results
-from passledger.lint import covers_findings, mirror_findings
+from passledger.lint import findings
 from passledger.observe.session import lines, observe, proposed, summary
 from passledger.observe.write import write
 from passledger.plan import current, plan
@@ -130,11 +130,10 @@ def _record(config: Config, args: argparse.Namespace) -> int:
 
 
 def _lint(config: Config, _args: argparse.Namespace) -> int:
-    files = set(worktree_blobs(config.root))
-    findings = mirror_findings(config, files) + covers_findings(config, files)
-    for finding in findings:
+    found = findings(config)
+    for finding in found:
         print(_shown(finding))
-    return 1 if findings else 0
+    return 1 if found else 0
 
 
 def _observe(config: Config, args: argparse.Namespace) -> int:

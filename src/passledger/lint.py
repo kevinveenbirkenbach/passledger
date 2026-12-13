@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
+
 from passledger.config import Config, ConfigError, inside
-from passledger.patterns import declared, matcher, misspelled, select
+from passledger.fingerprint import Inputs
+from passledger.gitfs import Tree, worktree_blobs, worktree_links
+from passledger.patterns import declared, matcher, misspelled, reasoned, select
 
 
 def _text(config: Config, path: str) -> str:
@@ -57,7 +61,7 @@ def mirror_findings(config: Config, files: set[str]) -> list[str]:
     baseline = _baseline(config)
     findings += [f"{path}: no test at its mirrored path" for path in sorted(untested - baseline)]
     findings += [
-        f"{config.baseline}: {path} is listed but needs no entry: it has a test, is exempt, "
+        f"{os.path.relpath(config.baseline, config.root)}: {path} is listed but needs no entry: it has a test, is exempt, "
         "matches no mirror rule or no longer exists; drop the line"
         for path in sorted(baseline - untested)
     ]
@@ -86,3 +90,41 @@ def covers_findings(config: Config, files: set[str]) -> list[str]:
             if not any(pattern.search(path) for path in files):
                 findings.append(f"{test}: covers: {value} matches no file")
     return findings
+
+
+def require_findings(config: Config, inputs: Inputs) -> list[str]:
+    """
+    Args:
+        config: the repository's configuration.
+        inputs: the inputs of the working tree.
+
+    Returns:
+        One line per test file of a suite with `require-covers` whose
+        effective inputs, its covers values or else its default rule, select
+        every file, unless a covers line of it gives a reason; a mirrored
+        source, the import closure and the global inputs never make them
+        narrower.
+    """
+    globs = {glob for suite in config.suites.values() if suite.require_covers for glob in suite.tests}
+    return [
+        f"{test}: its inputs select every file; declare the files it reads in covers:, or covers: ** reason: <why>"
+        for test in select(globs, inputs.files)
+        if inside(config.root, config.root / test) and inputs.selects_every(inputs.patterns(test)) and not reasoned(config.root / test)
+    ]
+
+
+def findings(config: Config) -> list[str]:
+    """
+    Args:
+        config: the repository's configuration.
+
+    Returns:
+        Every finding of `lint` over the working tree, one line each in the
+        form `<path>: <message>` or `<path>:<line>: <message>`, the path
+        relative to the repository root: the mirror findings sorted by
+        source, then the covers findings per test file, then the
+        `require-covers` findings sorted by test file.
+    """
+    tracked = worktree_blobs(config.root)
+    inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
+    return mirror_findings(config, inputs.files) + covers_findings(config, inputs.files) + require_findings(config, inputs)

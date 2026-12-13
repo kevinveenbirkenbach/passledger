@@ -14,6 +14,10 @@ from passledger.gitfs import ignored
 
 LEDGER_ENV = "PASSLEDGER_DB"
 CONFIG_FILE = "pyproject.toml"
+KEYS = frozenset(
+    {"ledger", "global", "salt-env", "python-roots", "base", "base-proof", "exempt", "baseline", "suite", "mirror", "default"}
+)
+SUITE_KEYS = frozenset({"name", "tests", "runner-args", "require-covers"})
 
 
 class _NameFormatter(string.Formatter):
@@ -70,10 +74,14 @@ class Suite(NamedTuple):
     Args:
         tests: globs of the suite's test files.
         runner_args: the pytest arguments `observe` runs each of its test files with.
+        require_covers: whether `lint` fails each of its test files whose
+            effective inputs select every file, unless a covers line of it
+            gives a reason.
     """
 
     tests: tuple[str, ...]
     runner_args: tuple[str, ...]
+    require_covers: bool
 
 
 @dataclass(frozen=True)
@@ -122,13 +130,28 @@ def _pytest_paths(document: dict) -> tuple[str, ...]:
         raise ConfigError(f"pytest pythonpath cannot be split: {exc}") from exc
 
 
+def _known(table: dict, keys: frozenset[str], where: str) -> None:
+    unknown = sorted(set(table) - keys)
+    if unknown:
+        raise ConfigError(f"{where} has unknown keys: {', '.join(unknown)}")
+
+
+def _flag(table: dict, key: str, where: str) -> bool:
+    value = table.get(key, False)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where} {key} must be true or false")
+    return value
+
+
 def _suites(table: dict) -> dict[str, Suite]:
     suites = {}
     for suite in table.get("suite", []):
         name = suite.get("name")
         if not isinstance(name, str):
             raise ConfigError("[[tool.passledger.suite]] needs a name")
-        suites[name] = Suite(_strings(suite, "tests"), _strings(suite, "runner-args"))
+        where = f"[[tool.passledger.suite]] {name!r}"
+        _known(suite, SUITE_KEYS, where)
+        suites[name] = Suite(_strings(suite, "tests"), _strings(suite, "runner-args"), _flag(suite, "require-covers", where))
     return suites
 
 
@@ -237,6 +260,7 @@ def load(root: Path) -> Config:
 
 
 def _config(root: Path, table: dict, pytest_paths: tuple[str, ...]) -> Config:
+    _known(table, KEYS, "[tool.passledger]")
     return Config(
         root=root,
         ledger=_ledger(table, root),
