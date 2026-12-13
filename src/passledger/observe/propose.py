@@ -30,7 +30,8 @@ class Proposer:
         globals_ = inputs.config.global_inputs
         self._global = [matcher(value) for value in globals_]
         self._global_trees = [value[:-3] for value in globals_ if value.endswith("/**") and not _special(value[:-3])]
-        missing = {path for recording in recordings for path in recording.accesses if self._kind(path)[0] == "missing"}
+        kinds = (self._kind(path) for recording in recordings for path in recording.accesses)
+        missing = {real for kind, real, _ in kinds if kind == "missing"}
         self.ignored = ignored_paths(inputs.config.root, missing)
 
     def _kind(self, path: str) -> tuple[str, str, tuple[str, ...]]:
@@ -41,7 +42,17 @@ class Proposer:
             return "file", real, passed
         if real is not None and self.tree.beneath(real):
             return "dir", real, passed
-        return "missing", path, passed
+        return "missing", self._located(path) if passed else path, passed
+
+    def _located(self, path: str) -> str:
+        head, tail = path, []
+        while head:
+            tail.insert(0, PurePosixPath(head).name)
+            head = _parent(head)
+            real = self.tree.resolve(head)[0] if head else ""
+            if real == "" or (real is not None and self.tree.beneath(real)):
+                return "/".join([real, *tail]) if real else "/".join(tail)
+        return path
 
     def _counts(self, path: str, own: set[str]) -> bool:
         if path in own or PurePosixPath(path).name == "conftest.py":

@@ -85,6 +85,10 @@ class ProposerTest(unittest.TestCase):
     def test_a_link_on_the_way_is_required_with_the_file_it_reaches(self):
         self.assertEqual(self.requirements({"alias/a.yml": ["read"]}), {("alias", False), ("data/a.yml", False)})
 
+    def test_a_missing_path_beyond_a_link_requires_the_link_and_the_parent_it_reaches(self):
+        self.assertEqual(self.requirements({"alias/none.yml": ["stat"]}), {("alias", False), ("data", True)})
+        self.assertEqual(self.requirements({"alias/gone/none.yml": ["stat"]}), {("alias", False), ("data/gone", True)})
+
     def test_the_git_directory_requires_nothing(self):
         self.assertEqual(self.requirements({".git/config": ["read"], ".git": ["list"]}), set())
 
