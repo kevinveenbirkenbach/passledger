@@ -8,7 +8,11 @@ IMPORT_PATH_NAMES = (
     "meta_path",
     "path_hooks",
     "path_importer_cache",
+    "submodule_search_locations",
     "addsitedir",
+    "addpackage",
+    "addsitepackages",
+    "addusersitepackages",
     "syspath_prepend",
     "syspathinsert",
 )
@@ -16,7 +20,7 @@ PACKAGE_PATH = "__path__"
 PACKAGE_PATH_READERS = {"iter_modules"}
 BINDING_NODES = (ast.Name, ast.arg, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal)
 PATH_MODULES = {"sys", "site"}
-PATH_ATTRIBUTES = {"path", "__dict__"}
+PATH_ATTRIBUTES = {"path", "__dict__", "__getattribute__", "main", "venv"}
 Walked = list[tuple[ast.AST, list[str]]]
 
 
@@ -100,7 +104,15 @@ def _reaches_path_module(node: ast.AST) -> bool:
         return _imports_path_module(node)
     if isinstance(node, ast.Attribute):
         return node.attr in PATH_ATTRIBUTES and _is_path_module(node.value)
+    if isinstance(node, ast.Match):
+        return _matches_path_module(node)
     return _passes_path_module(node)
+
+
+def _matches_path_module(node: ast.Match) -> bool:
+    subject = any(_is_path_module(part) for part in ast.walk(node.subject))
+    patterns = (part for case in node.cases for part in ast.walk(case.pattern))
+    return subject and any(isinstance(part, ast.MatchClass) and PATH_ATTRIBUTES & set(part.kwd_attrs) for part in patterns)
 
 
 def _imports_path_module(node: ast.Import | ast.ImportFrom) -> bool:

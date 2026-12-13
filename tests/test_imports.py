@@ -374,19 +374,12 @@ class ImportGraphTest(unittest.TestCase):
             self.assertNotIn(other, closure)
         self.assertIn("hooks/hooked.pyx", self.graph.unparsed)
 
-    def test_module_file_on_disk_but_no_tree_file_counts_and_is_unparsed(self):
+    def test_module_file_on_disk_but_no_tree_file_counts_and_only_a_binary_is_unparsed(self):
         tag = ".cpython-399-other.so"
-        built = [
-            "hooks/plain" + tag,
-            "hooks/generated.py",
-            "hooks/uses" + tag,
-            "star/gen_only.py",
-            "star/inner/__init__" + tag,
-            "pkg/sub/__init__.pyd",
-            "star/gen_pkg/__init__.py",
-        ]
+        binaries = ["hooks/plain" + tag, "hooks/uses" + tag, "star/inner/__init__" + tag, "pkg/sub/__init__.pyd"]
+        generated = ["hooks/generated.py", "star/gen_only.py", "star/gen_pkg/__init__.py"]
         others = ["hooks/plain.json", "hooks/plainer.py", "star/notes.txt"]
-        for path in built + others:
+        for path in binaries + generated + others:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_bytes(b"")
         (self.root / "hooks/uses.py").write_text("import plain\nimport generated\nfrom star import *\n", encoding="utf-8")
@@ -396,12 +389,15 @@ class ImportGraphTest(unittest.TestCase):
                 graph = ImportGraph(self.root, Tree(files, LINKS, self.root, disk), (".",))
                 closure = graph.closure("hooks/uses.py", "hooks/uses.py") | graph.closure("pkg/sub/c.py", "pkg/sub/c.py")
                 self.assertIn("hooks/plain.py", closure)
-                for path in built:
+                for path in binaries + generated:
                     self.assertEqual(path in closure, disk, path)
+                for path in binaries:
                     self.assertEqual(path in graph.unparsed, disk, path)
+                self.assertEqual(set(graph.disk_sources), set(generated) if disk else set())
+                for path in generated + others:
+                    self.assertNotIn(path, graph.unparsed)
                 for path in others:
                     self.assertNotIn(path, closure)
-                    self.assertNotIn(path, graph.unparsed)
 
     def test_root_package_leaves_every_file_unparsed(self):
         files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import os
 from pathlib import Path, PurePosixPath
 
@@ -33,6 +34,8 @@ class ImportGraph:
         self._parsed: dict[str, Facts | None] = {}
         self._binaries: dict[tuple[str, str], list[str]] = {}
         self._sources: set[str] = set()
+        self._generated: set[str] = set()
+        self.disk_sources: dict[str, str] = {}
         self._disk: dict[str, tuple[dict[str, list[str]], set[str]]] = {}
         self._module_memo: dict[tuple[PurePosixPath, tuple[str, ...]], frozenset[str]] = {}
         self._resolve_memo: dict[tuple[tuple[PurePosixPath, ...], str | None, tuple[str, ...]], frozenset[str]] = {}
@@ -85,7 +88,7 @@ class ImportGraph:
                 for entry in modules.get(name, [])
                 if PurePosixPath(real, entry).as_posix() not in self.tree.blobs
             )
-            self._sources |= built
+            self._generated |= {path for path in built if path.endswith(".py")}
         self._on_disk_memo[key] = built
         return built
 
@@ -104,10 +107,14 @@ class ImportGraph:
             except OSError:
                 entries = []
             for entry in entries:
+                try:
+                    is_dir, is_file = entry.is_dir(), entry.is_file()
+                except OSError:
+                    continue
                 name = entry.name.split(".")[0]
-                if entry.is_dir() and entry.name.isidentifier():
+                if is_dir and entry.name.isidentifier():
                     packages.add(entry.name)
-                elif entry.is_file() and _loadable(entry.name, name):
+                elif is_file and _loadable(entry.name, name):
                     modules.setdefault(name, []).append(entry.name)
             self._disk[real] = (modules, packages)
         return self._disk[real]
@@ -234,8 +241,12 @@ class ImportGraph:
             `__init__` on the way or of the file itself, and every such
             module of a star-imported package, that is on disk but no tree
             file, such as an ignored extension module built in place or a
-            generated source, counts and is unparsed, whatever else of its
-            name the tree holds;
+            generated source, counts, whatever else of its name the tree
+            holds: a binary is unparsed, while a `.py` is parsed from disk,
+            the SHA-256 of the bytes it was parsed from going into
+            `disk_sources`, and is unparsed when it cannot be read; an
+            entry on disk that cannot be stat'ed, such as a looping link,
+            counts as absent;
             an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
@@ -254,14 +265,18 @@ class ImportGraph:
             anywhere else in it too, or that names `__getattr__` other than
             as a method a class body defines, or that may change where
             Python imports from, naming `sys.path`, `meta_path`,
-            `path_hooks`, `path_importer_cache`, `addsitedir` or pytest's
+            `path_hooks`, `path_importer_cache`,
+            `submodule_search_locations`, `addsitedir`, `addpackage`,
+            `addsitepackages`, `addusersitepackages` or pytest's
             `syspath_prepend` or `syspathinsert` in an attribute, an import,
             a keyword or a string constant but not as the name of a
             variable, argument, function or class, using a package's
             `__path__` other than by iterating it or passing it to
             `pkgutil.iter_modules`, naming `__path__` as a function, class,
-            argument or global included, reaching `path` or
-            `__dict__` of `sys` or `site`, passing either to any call,
+            argument or global included, reaching `path`, `__dict__`,
+            `__getattribute__`, `main` or `venv` of `sys` or `site`, through
+            a class pattern of a `match` statement on either too, passing
+            either to any call,
             importing from either or importing either from another module
             or under another name, is added to `unparsed`, and so
             is a repository file it cannot read, such as the submodule an
@@ -299,9 +314,11 @@ class ImportGraph:
         try:
             source = (self.root / path).read_bytes()
         except OSError:
-            if self.tree.is_file(path):
+            if self.tree.is_file(path) or path in self._generated:
                 self.unparsed.add(path)
             return None, b""
+        if path in self._generated:
+            self.disk_sources[path] = hashlib.sha256(source).hexdigest()
         try:
             return ast.parse(source), source
         except (SyntaxError, ValueError, RecursionError, MemoryError):

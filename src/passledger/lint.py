@@ -92,6 +92,38 @@ def covers_findings(config: Config, files: set[str]) -> list[str]:
     return findings
 
 
+def _matches_nothing(values: tuple[str, ...], files: set[str]) -> bool:
+    compiled = [matcher(value) for value in values]
+    return not any(pattern.search(path) for path in files for pattern in compiled)
+
+
+def _defaults(config: Config, inputs: Inputs) -> dict[str, tuple[str, ...]]:
+    globs = {glob for suite in config.suites.values() for glob in suite.tests}
+    tests = (test for test in select(globs, inputs.files) if inside(config.root, config.root / test) and not declared(config.root / test))
+    return {test: values for test in tests if (values := inputs.patterns(test))}
+
+
+def default_findings(config: Config, inputs: Inputs) -> list[str]:
+    """
+    Args:
+        config: the repository's configuration.
+        inputs: the inputs of the working tree.
+
+    Returns:
+        One line per test file of any suite without `covers:` whose first
+        matching default rule fills in inputs that match no file, judged
+        once per distinct set of inputs by a check that stops at the first
+        match, sorted by test file.
+    """
+    defaults = _defaults(config, inputs)
+    empty = {values: _matches_nothing(values, inputs.files) for values in set(defaults.values())}
+    return [
+        f"{test}: its default rule's inputs {' '.join(values)} match no file; fix the rule or declare covers:"
+        for test, values in defaults.items()
+        if empty[values]
+    ]
+
+
 def require_findings(config: Config, inputs: Inputs) -> list[str]:
     """
     Args:
@@ -122,9 +154,10 @@ def findings(config: Config) -> list[str]:
         Every finding of `lint` over the working tree, one line each in the
         form `<path>: <message>` or `<path>:<line>: <message>`, the path
         relative to the repository root: the mirror findings sorted by
-        source, then the covers findings per test file, then the
-        `require-covers` findings sorted by test file.
+        source, then the covers findings per test file, then the default
+        rule and the `require-covers` findings, each sorted by test file.
     """
     tracked = worktree_blobs(config.root)
     inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
-    return mirror_findings(config, inputs.files) + covers_findings(config, inputs.files) + require_findings(config, inputs)
+    found = mirror_findings(config, inputs.files) + covers_findings(config, inputs.files)
+    return found + default_findings(config, inputs) + require_findings(config, inputs)
