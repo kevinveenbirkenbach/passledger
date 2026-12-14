@@ -79,5 +79,10 @@ def _parsed(report: Path, returncode: int, output: str) -> Recording:
     status = data["exitstatus"]
     if status:
         reasons.setdefault(EXIT_REASONS[status] if status in EXIT_REASONS else "error", []).append(f"pytest exit status {status}")
+    if returncode != status:
+        reasons.setdefault("error", []).append(f"pytest exited with {returncode} after exit status {status}")
+    calls = sum(count for outcome, count in data["outcomes"].items() if outcome.startswith("call "))
+    if calls < data["collected"]:
+        reasons.setdefault("no calls", []).append(f"{calls} of {data['collected']} collected cases called")
     accesses = {path: tuple(kinds) for path, kinds in data["accesses"].items()}
     return Recording(accesses, reasons, data["ignored"], output if reasons else "")

@@ -1,8 +1,10 @@
 import os
 import py_compile
 import unittest
+from pathlib import Path
 from unittest import mock
 
+from passledger.observe.probes import CALLS_AUDITED
 from tests.observe.fixtures import (
     CONFIG,
     DATA,
@@ -14,6 +16,7 @@ from tests.observe.fixtures import (
 )
 from tests.repo import Repo
 
+PROGRAMS = Path(__file__).parent / "bin"
 BODIES = {
     "plain": "def test_plain():\n    assert ROOT\n",
     "probe_root": 'def test_probe_root():\n    assert not os.path.exists(ROOT / "pytest.ini")\n',
@@ -30,6 +33,8 @@ BODIES = {
     ),
     "mapped": f'def test_mapped():\n    assert (ROOT / "{cached("mapped")}").read_bytes()\n',
     "sourceless": f'def test_sourceless():\n    assert (ROOT / "{cached("gone")}").read_bytes()\n',
+    "pyc_write": 'def test_pyc_write():\n    assert (ROOT / "scratch.pyc").write_bytes(b"x")\n',
+    "updir": 'def test_updir():\n    assert (ROOT / "hop" / ".." / "a.yml").read_text()\n',
     "closure": 'import importlib\n\nimport lib.static\n\n\ndef test_closure():\n    assert importlib.import_module("lib.dynamic").VALUE > lib.static.VALUE\n',
     "process": 'import subprocess\n\n\ndef test_process():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n',
     "sqlite": 'import sqlite3\n\n\ndef test_sqlite():\n    sqlite3.connect(":memory:").close()\n',
@@ -43,9 +48,10 @@ BODIES = {
     "skipped": 'import pytest\n\n\ndef test_skipped():\n    pytest.skip("not here")\n',
     "xfailed": "import pytest\n\n\n@pytest.mark.xfail(strict=True)\ndef test_xfailed():\n    assert ROOT is None\n",
     "allowed": (
-        "import ansible.module_utils.compat.selinux\nimport ansible.utils.display\nimport ansible.utils.vars\n\n\n"
+        "import ansible.utils.display\nimport ansible.utils.vars\n\n\n"
         "def test_allowed():\n    assert ansible.utils.display.PID and ansible.utils.vars.NODE\n"
     ),
+    "selinux_load": "import ansible.module_utils.compat.selinux\n\n\ndef test_selinux_load():\n    assert ansible.module_utils.compat.selinux.LIB\n",
     "unlisted": "import vendorlib.probe\n\n\ndef test_unlisted():\n    assert vendorlib.probe.NAME\n",
     "self_probe": 'import ctypes.util\n\n\ndef test_self_probe():\n    assert ctypes.util.find_library("c")\n',
     "selinux_call": "from ansible.module_utils.compat import selinux\n\n\ndef test_selinux_call():\n    assert selinux.pid()\n",
@@ -62,7 +68,10 @@ class RecorderTest(unittest.TestCase):
         cls.addClassCleanup(repo.close)
         py_compile.compile(str(repo.root / "lib/bypath.py"), cfile=str(repo.root / cached("bypath")), doraise=True)
         repo.write({cached("mapped"): "compiled", cached("gone"): "compiled"})
-        with mock.patch.dict(os.environ, {"PYTHONPATH": search_path(folder.name)}):
+        (repo.root / "hop").symlink_to("data/nested")
+        repo.commit("hop")
+        programs = os.pathsep.join([str(PROGRAMS), os.environ.get("PATH", os.defpath)])
+        with mock.patch.dict(os.environ, {"PYTHONPATH": search_path(folder.name), "PATH": programs}):
             cls.observation = observed(repo, False)
         cls.results = {result.test: result for result in cls.observation.results}
 
@@ -101,6 +110,12 @@ class RecorderTest(unittest.TestCase):
     def test_a_compiled_module_without_source_is_unrecordable(self):
         self.assertIn("pyc without source", self.reasons("sourceless"))
 
+    def test_writing_a_compiled_module_proposes_nothing(self):
+        self.assertEqual(self.proposal("pyc_write"), ["tests/test_pyc_write.py"])
+
+    def test_a_parent_step_after_a_link_resolves_where_the_link_leads(self):
+        self.assertEqual(self.proposal("updir"), ["data/a.yml", "hop"])
+
     def test_the_static_import_closure_is_dropped_but_a_dynamic_import_stays(self):
         self.assertEqual(self.proposal("closure"), ["lib/dynamic.py"])
 
@@ -127,8 +142,16 @@ class RecorderTest(unittest.TestCase):
     def test_allowlisted_probes_of_a_library_frame_are_ignored_and_counted(self):
         self.assertEqual(self.proposal("allowed"), ["tests/test_allowed.py"])
         self.assertGreater(self.observation.ignored["ansible-core libc lookup"], 0)
-        self.assertGreater(self.observation.ignored["ansible-core libselinux load"], 0)
         self.assertGreater(self.observation.ignored["ansible-core uuid.getnode"], 0)
+
+    @unittest.skipUnless(CALLS_AUDITED, "Python before 3.13 raises no ctypes.call_function")
+    def test_a_load_only_probe_is_ignored_where_python_audits_foreign_calls(self):
+        self.assertEqual(self.proposal("selinux_load"), ["tests/test_selinux_load.py"])
+        self.assertGreater(self.observation.ignored["ansible-core libselinux load"], 0)
+
+    @unittest.skipIf(CALLS_AUDITED, "Python 3.13 and later raise ctypes.call_function")
+    def test_a_load_only_probe_counts_where_python_hides_foreign_calls(self):
+        self.assertIn("ctypes", self.reasons("selinux_load"))
 
     def test_the_same_probe_from_an_unlisted_library_counts(self):
         self.assertIn("process", self.reasons("unlisted"))

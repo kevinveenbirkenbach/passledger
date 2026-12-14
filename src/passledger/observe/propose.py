@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Iterable
 from pathlib import PurePosixPath
@@ -7,7 +8,7 @@ from pathlib import PurePosixPath
 from passledger.fingerprint import Inputs, Needs
 from passledger.gitfs import ignored_paths
 from passledger.observe.run import Recording
-from passledger.patterns import matcher
+from passledger.patterns import REASON, matcher
 
 Requirement = tuple[str, bool]
 EVERYTHING: Requirement = ("", True)
@@ -43,7 +44,10 @@ class Proposer:
             return "file", real, passed
         if real is not None and self.tree.beneath(real):
             return "dir", real, passed
-        return "missing", self._located(path) if passed else path, passed
+        if real is None and not passed:
+            lexical = posixpath.normpath(path)
+            return "outside" if lexical == ".." or lexical.startswith("../") else "missing", lexical, passed
+        return "missing", self._located(path) if passed else real, passed
 
     def _located(self, path: str) -> str:
         head, tail = path, []
@@ -77,7 +81,8 @@ class Proposer:
             stat'ed without reading anything below it; `("", True)` means
             every file. A missing directory widens to its nearest ancestor
             holding a file, so every covers value matches a file. Writes,
-            `.git`, conftests and git-ignored paths never count.
+            `.git`, conftests, git-ignored paths and a path whose `..` leaves
+            the repository without passing a link never count.
         """
         found: set[Requirement] = set()
         stated: list[str] = []
@@ -104,7 +109,7 @@ class Proposer:
             return {(real, False)} if self._counts(real, own) else set()
         if kind == "dir":
             return self._tree(real)
-        return self._missing(real, seen)
+        return self._missing(real, seen) if kind == "missing" else set()
 
     def _tree(self, directory: str) -> set[Requirement]:
         return set() if self._global_tree(directory) else {(directory, True)}
@@ -144,7 +149,7 @@ class Proposer:
             return path in files
         prefix = f"{path}/" if path else ""
         probes = (f"{prefix}{PROBE}", f"{prefix}{PROBE}/{PROBE}")
-        if not all(any(pattern.search(probe) for pattern in compiled) for probe in probes):
+        if not any(all(pattern.search(probe) for probe in probes) for pattern in compiled):
             return False
         return all(f"{prefix}{child}" in files for child in self.tree.beneath(path))
 
@@ -187,7 +192,8 @@ def rendered(requirements: set[Requirement]) -> list[str]:
     Returns:
         Their covers values, sorted: a path, or `<dir>/**` for every file
         beneath a directory and `**` for every file; a path holding `*`, `?`,
-        whitespace or an undecodable byte, or starting with `re:`, becomes an
+        whitespace or an undecodable byte, starting with `re:` or being the
+        `reason:` token, becomes an
         anchored `re:` expression with its whitespace and undecodable bytes
         escaped, since values split on whitespace and the file is UTF-8.
     """
@@ -212,7 +218,7 @@ def _requirement(value: str) -> Requirement | None:
 
 
 def _special(path: str) -> bool:
-    return bool(SPECIAL.search(path)) or path.startswith("re:")
+    return bool(SPECIAL.search(path)) or path.startswith("re:") or path == REASON
 
 
 def _escaped(text: str) -> str:

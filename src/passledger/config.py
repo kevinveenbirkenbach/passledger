@@ -230,10 +230,13 @@ def inside(root: Path, path: Path) -> bool:
 
 def _relative(root: Path, text: str) -> str | None:
     path = Path(os.path.abspath(text))
-    for candidate, base in ((path, root), (path.resolve(), root.resolve())):
-        if candidate.is_relative_to(base):
-            return candidate.relative_to(base).as_posix()
-    return None
+    if path.is_relative_to(root):
+        return path.relative_to(root).as_posix()
+    try:
+        real, base = path.resolve(), root.resolve()
+    except (OSError, RuntimeError):
+        return None
+    return real.relative_to(base).as_posix() if real.is_relative_to(base) else None
 
 
 def _pythonpath(root: Path) -> list[tuple[str, str | None]]:

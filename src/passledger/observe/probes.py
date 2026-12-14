@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from types import FrameType
 from typing import NamedTuple
 
@@ -10,6 +11,7 @@ LOADS = frozenset({"ctypes.dlopen", "ctypes.dlsym", "ctypes.dlsym/handle"})
 PROGRAM_ARGUMENT = {"subprocess.Popen": 0, "os.posix_spawn": 0, "os.exec": 0, "os.spawn": 1}
 FIND_LIBRARY = "ctypes.util.find_library"
 LOAD_AND_CALL = frozenset({"load", "call"})
+CALLS_AUDITED = sys.version_info >= (3, 13)
 
 
 class Probe(NamedTuple):
@@ -53,7 +55,9 @@ def allowed(frames: Frames, event: str, args: tuple, frame: FrameType | None) ->
         or None. An entry matches the starter, the innermost frame outside the
         standard library, by its module and file, never a repository frame;
         a process must come from the entry's standard library function and
-        run one of its programs, a ctypes event must be of a class it allows.
+        run one of its programs, a ctypes event must be of a class it allows;
+        an entry that allows loads but no calls matches only on Python 3.13
+        and later, since earlier versions raise no event for a foreign call.
     """
     starter, passed = _starter(frames, frame)
     if starter is None or frames.repository(starter.f_code.co_filename):
@@ -76,7 +80,8 @@ def _raises(probe: Probe, event: str, args: tuple, passed: set[str]) -> bool:
     if event in PROGRAM_ARGUMENT:
         return probe.via in passed and _program(event, args) in probe.programs
     if event.startswith("ctypes."):
-        return ("load" if event in LOADS else "call") in probe.ctypes
+        allows = CALLS_AUDITED or "call" in probe.ctypes
+        return allows and ("load" if event in LOADS else "call") in probe.ctypes
     return False
 
 

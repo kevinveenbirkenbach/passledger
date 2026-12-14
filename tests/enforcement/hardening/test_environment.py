@@ -1,11 +1,21 @@
 import contextlib
 import os
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from passledger.config import load
 from passledger.plan import current
 from tests.repo import Repo
+
+MAKEFILE = Path(__file__).resolve().parents[3] / "Makefile"
+PATH_TEST = (
+    "import os\nimport unittest\n\n\nclass PathTest(unittest.TestCase):\n"
+    "    def test_src(self):\n        self.assertEqual(os.environ['PYTHONPATH'], os.path.abspath('src'))\n"
+)
 
 CONFIG = """
 [tool.passledger]
@@ -44,6 +54,23 @@ class PythonPathTest(unittest.TestCase):
 
     def test_without_that_entry_the_module_is_no_input(self):
         self.assertEqual(self.selected_after_editing_the_helper(), [])
+
+    def test_a_looping_link_outside_the_repository_beside_that_entry_is_skipped(self):
+        loop = Path(self.enterContext(tempfile.TemporaryDirectory())) / "loop"
+        loop.symlink_to("loop")
+        entries = os.pathsep.join([str(loop), str(self.repo.root / "lib")])
+        self.assertEqual(self.selected_after_editing_the_helper(PYTHONPATH=entries), ["tests/test_a.py"])
+
+
+class MakefileTest(unittest.TestCase):
+    def test_make_test_runs_in_a_checkout_whose_path_holds_a_space(self):
+        checkout = Path(self.enterContext(tempfile.TemporaryDirectory())) / "a b"
+        (checkout / "tests").mkdir(parents=True)
+        shutil.copy(MAKEFILE, checkout)
+        (checkout / "tests" / "__init__.py").write_text("", encoding="utf-8")
+        (checkout / "tests" / "test_path.py").write_text(PATH_TEST, encoding="utf-8")
+        done = subprocess.run(["make", "-C", str(checkout), "test"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 class RelativeEnvironmentSaltTest(unittest.TestCase):

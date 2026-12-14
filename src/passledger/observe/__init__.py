@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from passledger.observe.recorder import Recorder
@@ -19,4 +20,4 @@ def pytest_runtest_logreport(report: Any) -> None:
 
 def pytest_sessionfinish(session: Any, exitstatus: Any) -> None:
     if RECORDER is not None:
-        RECORDER.finish(int(session.testscollected), int(exitstatus))
+        session.config.add_cleanup(functools.partial(RECORDER.finish, int(session.testscollected), int(exitstatus)))

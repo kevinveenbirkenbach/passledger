@@ -1,11 +1,14 @@
+import tempfile
 import unittest
+from pathlib import Path
 
 from passledger.config import load
 from passledger.fingerprint import Inputs, Needs
 from passledger.gitfs import Tree, worktree_blobs, worktree_links
 from passledger.observe.propose import EVERYTHING, Proposer, reduced, rendered
 from passledger.observe.run import Recording
-from passledger.patterns import matcher
+from passledger.observe.write import write
+from passledger.patterns import declared, matcher
 from tests.repo import Repo
 
 CONFIG = """
@@ -94,6 +97,16 @@ class ProposerTest(unittest.TestCase):
     def test_the_git_directory_requires_nothing(self):
         self.assertEqual(self.requirements({".git/config": ["read"], ".git": ["list"]}), set())
 
+    def test_a_parent_step_out_of_the_repository_requires_nothing(self):
+        self.assertEqual(self.requirements({"../outside.txt": ["read"], "data/../../outside": ["list"]}), set())
+
+    def test_a_root_file_named_like_the_reason_token_is_declared_by_its_value(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_x.py"
+        path.write_text("", encoding="utf-8")
+        write(path, tuple(rendered({("reason:", False)})))
+        (value,) = declared(path)
+        self.assertTrue(matcher(value).search("reason:"))
+
     def test_reduced_drops_what_a_wider_tree_holds(self):
         found = {("data", True), ("data/a.yml", False), ("data/nested", True), ("lib/a.py", False)}
         self.assertEqual(reduced(found), {("data", True), ("lib/a.py", False)})
@@ -124,14 +137,27 @@ class ProposerTest(unittest.TestCase):
         self.assertEqual(proposer.uncovered({("data", True)}, wide), set())
         self.assertEqual(proposer.uncovered({("data", True)}, files), {("data", True)})
 
+    def test_a_tree_is_covered_only_by_one_value_that_holds_every_depth_beneath_it(self):
+        proposer, _ = self.proposer({})
+        depths = Needs(("data/*", "data/*/*"), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.uncovered({("data", True)}, depths), {("data", True)})
+
 
 class SelectsEveryTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         repo = Repo(FILES, CONFIG)
         cls.addClassCleanup(repo.close)
+        (repo.root / "links").mkdir()
+        (repo.root / "links/root").symlink_to("..")
+        (repo.root / "links/data").symlink_to("../data")
+        repo.commit("links")
         tracked = worktree_blobs(repo.root)
         cls.inputs = Inputs(load(repo.root), Tree(tracked, worktree_links(repo.root, tracked), repo.root, True))
+
+    def test_a_link_to_the_root_selects_every_file_but_one_to_a_directory_does_not(self):
+        self.assertTrue(self.inputs.selects_every(("links/root",)))
+        self.assertFalse(self.inputs.selects_every(("links/data",)))
 
     def test_values_that_match_every_path_select_every_file(self):
         for values in (("**",), ("**/*",), ("re:.*",), ("re:^",), ("data/**", "re:^(?!data/)")):

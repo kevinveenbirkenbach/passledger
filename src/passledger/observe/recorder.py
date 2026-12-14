@@ -33,7 +33,8 @@ class Recorder:
     """
     Args:
         root: the repository root the test file runs in.
-        report: the JSON file the recording is written to when the session ends.
+        report: the JSON file the recording is written to after the session
+            ended and every `pytest_unconfigure` hook ran.
     """
 
     def __init__(self, root: str, report: str) -> None:
@@ -89,6 +90,8 @@ class Recorder:
 
     def _note(self, absolute: str, kind: str) -> None:
         relative = self.frames.relative(absolute)
+        if relative is None:
+            relative = self.frames.relative(os.path.normpath(absolute))
         if relative is not None:
             with self._lock:
                 self.accesses.setdefault(relative, set()).add(kind)
@@ -133,10 +136,11 @@ class Recorder:
         if isinstance(path, int):
             return
         absolute = self._absolute(path, getattr(self._local, "dir_fd", None))
-        if absolute is not None and absolute.endswith(".pyc"):
+        reads = _reads(mode, flags)
+        if absolute is not None and reads and absolute.endswith(".pyc"):
             self._pyc(absolute)
         elif absolute is not None:
-            self._note(absolute, "read" if _reads(mode, flags) else "write")
+            self._note(absolute, "read" if reads else "write")
 
     def _listing(self, args: tuple, frame: FrameType) -> None:
         if frame.f_code.co_filename.startswith(IMPORT_FRAMES):
@@ -153,13 +157,13 @@ class Recorder:
             self.flag("unresolvable", f"{path!r}")
             return None
         if os.path.isabs(text):
-            return os.path.normpath(text)
+            return _collapsed(text)
         try:
             base = os.getcwd() if dir_fd is None else self._original["readlink"](f"/proc/self/fd/{dir_fd}")
         except OSError as exc:
             self.flag("unresolvable", f"{text!r}: {exc}")
             return None
-        return os.path.normpath(os.path.join(base, text))
+        return _collapsed(os.path.join(base, text))
 
     def _descriptor(self, descriptor: int) -> str | None:
         try:
@@ -262,6 +266,10 @@ class Recorder:
         }
         with open(self.report, "w", encoding="utf-8") as handle:
             json.dump(payload, handle)
+
+
+def _collapsed(path: str) -> str:
+    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
 
 
 def _reads(mode: Any, flags: Any) -> bool:

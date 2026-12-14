@@ -148,7 +148,7 @@ class ImportGraph:
         return real in self.tree.blobs or bool(passed)
 
     def _submodules(self, package: PurePosixPath) -> set[str]:
-        if not self._loads(f"{package}/__init__.py") and not self._binary(package, "__init__"):
+        if not self._loads(f"{package}/__init__.py") and not self._binary(package, "__init__") and not self._on_disk(package, "__init__"):
             return set()
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
         real = self._disk_directory(package)

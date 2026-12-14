@@ -42,3 +42,14 @@ class GeneratedSourceTest(unittest.TestCase):
         self.repo.write({"pkg/_version.py": "def broken(:\n"})
         self.repo.pass_selected()
         self.assertEqual(self.repo.select(), ["tests/test_a.py"])
+
+
+class GeneratedInitializerTest(unittest.TestCase):
+    def test_an_edit_of_a_submodule_of_a_star_imported_package_with_an_ignored_initializer_selects_the_test(self):
+        files = {".gitignore": ".ledger/\nbuild/\ngen/__init__.py\n", "gen/a.py": "", "tests/test_star.py": "from gen import *\n"}
+        repo = Repo(files, CONFIG)
+        self.addCleanup(repo.close)
+        repo.write({"gen/__init__.py": ""})
+        repo.pass_selected()
+        repo.write({"gen/a.py": "X = 1\n"})
+        self.assertEqual(repo.select(), ["tests/test_star.py"])

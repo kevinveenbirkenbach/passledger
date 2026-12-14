@@ -26,7 +26,7 @@ class Frames:
     def relative(self, absolute: str) -> str | None:
         """
         Args:
-            absolute: a normalised absolute path.
+            absolute: an absolute path without empty or `.` components.
 
         Returns:
             The path relative to the repository root, the empty string for the

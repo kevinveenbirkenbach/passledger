@@ -11,7 +11,7 @@ from passledger import __version__
 from passledger.config import CONFIG_FILE, Config
 from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
-from passledger.patterns import declared, matcher, select
+from passledger.patterns import declared, select
 
 ALWAYS = "always-"
 PYTEST_CONFIGURATIONS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
@@ -67,12 +67,12 @@ class Inputs:
             values: globs or `re:` expressions.
 
         Returns:
-            Whether they match every path of the tree, judged once per values
-            by a check that stops at the first path none of them matches.
+            Whether the files they select, with everything a symbolic link
+            among them reaches, as `matches` expands them, are every file of
+            the tree, judged once per values.
         """
         if values not in self._every:
-            compiled = [matcher(value) for value in values]
-            self._every[values] = bool(compiled) and all(any(pattern.search(path) for pattern in compiled) for path in self.files)
+            self._every[values] = bool(values) and self.files <= set(self.matches(values))
         return self._every[values]
 
     def patterns(self, test: str) -> tuple[str, ...]:

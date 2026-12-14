@@ -14,6 +14,8 @@ NARROW = "# covers: data/a.yml\n"
 READ_A = 'def test_read_a():\n    assert (ROOT / "data" / "a.yml").read_text()\n'
 READ_B = 'def test_read_b():\n    assert (ROOT / "data" / "b.yml").read_text()\n'
 SPAWN = 'import subprocess\n\n\ndef test_spawn():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n'
+UNCONFIGURE_READ = 'import pathlib\n\n\ndef pytest_unconfigure(config):\n    assert (pathlib.Path(__file__).parents[1] / "data" / "b.yml").read_text()\n'
+EXIT_AFTER_CLEANUP = "import os\n\n\ndef pytest_configure(config):\n    config.add_cleanup(lambda: os._exit(3))\n"
 FILES = {
     "data/a.yml": "a: 1\n",
     "data/b.yml": "b: 1\n",
@@ -96,3 +98,23 @@ class RunnerArgumentsTest(unittest.TestCase):
 
     def test_runner_arguments_that_are_no_strings_exit_2(self):
         self.assertEqual(self.repo("[1]").run("observe", "--suite", "unit")[0], 2)
+
+    def test_runner_arguments_that_call_no_case_leave_the_test_unrecordable(self):
+        with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
+            (result,) = observed(self.repo('["--collect-only"]'), False).results
+        self.assertIn("no calls", result.reasons)
+
+
+class SessionEndTest(unittest.TestCase):
+    def result(self, conftest):
+        repo = Repo({"data/a.yml": "a: 1\n", "data/b.yml": "b: 1\n", "tests/test_wide.py": HEADER + READ_A, "tests/conftest.py": conftest}, CONFIG)
+        self.addCleanup(repo.close)
+        with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
+            (result,) = observed(repo, False).results
+        return result
+
+    def test_a_read_of_a_conftest_unconfigure_hook_is_recorded(self):
+        self.assertEqual(self.result(UNCONFIGURE_READ).values, ("data/a.yml", "data/b.yml"))
+
+    def test_an_exit_status_beyond_the_reported_one_leaves_the_test_unrecordable(self):
+        self.assertIn("error", self.result(EXIT_AFTER_CLEANUP).reasons)
