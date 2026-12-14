@@ -122,7 +122,7 @@ class Proposer:
     def _missing(self, path: str, seen: set[str]) -> set[Requirement]:
         if path in self.ignored or not self._counts(path, set()):
             return set()
-        return self._tree(self._filled(path if "list" in seen else _parent(path)))
+        return self._tree(self._filled(_spanned(path if "list" in seen else _parent(path))))
 
     def _filled(self, directory: str) -> str:
         while directory and not self.tree.beneath(directory):
@@ -244,3 +244,11 @@ def _beneath(path: str, trees: list[str]) -> bool:
 def _parent(path: str) -> str:
     parent = PurePosixPath(path).parent.as_posix()
     return "" if parent == "." else parent
+
+
+def _spanned(path: str) -> str:
+    parts = PurePosixPath(path).parts
+    if ".." not in parts:
+        return path
+    reached = [posixpath.normpath("/" + "/".join(parts[:end])) for end in range(1, len(parts) + 1)]
+    return posixpath.commonpath(reached).lstrip("/")

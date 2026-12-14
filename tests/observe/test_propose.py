@@ -101,6 +101,8 @@ class ProposerTest(unittest.TestCase):
         self.assertEqual(self.requirements({"other/../data/a.yml": ["read"]}), {EVERYTHING})
         self.assertEqual(self.requirements({"data/../other/x.yml": ["stat"]}), {EVERYTHING})
         self.assertEqual(self.requirements({"data/../data/none.yml": ["stat"]}), {("data", True)})
+        self.assertEqual(self.requirements({"data/missing/../../other/a.yml": ["read"]}), {EVERYTHING})
+        self.assertEqual(self.requirements({"data/gone/x/../../none.yml": ["stat"]}), {("data", True)})
 
     def test_a_parent_step_out_of_the_repository_requires_nothing(self):
         self.assertEqual(self.requirements({"../outside.txt": ["read"], "data/../../outside": ["list"]}), set())
