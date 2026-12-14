@@ -1,5 +1,6 @@
 import os
 import py_compile
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,6 +18,7 @@ from tests.observe.fixtures import (
 from tests.repo import Repo
 
 PROGRAMS = Path(__file__).parent / "bin"
+PYC = f"__pycache__/config.{sys.implementation.cache_tag}.pyc"
 BODIES = {
     "plain": "def test_plain():\n    assert ROOT\n",
     "probe_root": 'def test_probe_root():\n    assert not os.path.exists(ROOT / "pytest.ini")\n',
@@ -35,6 +37,7 @@ BODIES = {
     "sourceless": f'def test_sourceless():\n    assert (ROOT / "{cached("gone")}").read_bytes()\n',
     "pyc_write": 'def test_pyc_write():\n    assert (ROOT / "scratch.pyc").write_bytes(b"x")\n',
     "updir": 'def test_updir():\n    assert (ROOT / "hop" / ".." / "a.yml").read_text()\n',
+    "updir_pyc": f'def test_updir_pyc():\n    assert (ROOT / "hop" / ".." / "{PYC}").read_bytes()\n',
     "closure": 'import importlib\n\nimport lib.static\n\n\ndef test_closure():\n    assert importlib.import_module("lib.dynamic").VALUE > lib.static.VALUE\n',
     "process": 'import subprocess\n\n\ndef test_process():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n',
     "sqlite": 'import sqlite3\n\n\ndef test_sqlite():\n    sqlite3.connect(":memory:").close()\n',
@@ -67,7 +70,7 @@ class RecorderTest(unittest.TestCase):
         repo = Repo(DATA | {f"tests/test_{name}.py": HEADER + body for name, body in BODIES.items()}, CONFIG)
         cls.addClassCleanup(repo.close)
         py_compile.compile(str(repo.root / "lib/bypath.py"), cfile=str(repo.root / cached("bypath")), doraise=True)
-        repo.write({cached("mapped"): "compiled", cached("gone"): "compiled"})
+        repo.write({cached("mapped"): "compiled", cached("gone"): "compiled", f"data/{PYC}": "compiled", "data/config.py": "VALUE = 5\n"})
         (repo.root / "hop").symlink_to("data/nested")
         repo.commit("hop")
         programs = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
@@ -115,6 +118,9 @@ class RecorderTest(unittest.TestCase):
 
     def test_a_parent_step_after_a_link_resolves_where_the_link_leads(self):
         self.assertEqual(self.proposal("updir"), ["data/a.yml", "hop"])
+
+    def test_a_compiled_module_read_after_a_link_and_a_parent_step_maps_to_the_source_where_the_link_leads(self):
+        self.assertEqual(self.proposal("updir_pyc"), ["data/config.py", "hop"])
 
     def test_the_static_import_closure_is_dropped_but_a_dynamic_import_stays(self):
         self.assertEqual(self.proposal("closure"), ["lib/dynamic.py"])

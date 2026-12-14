@@ -174,7 +174,7 @@ class Recorder:
 
     def _pyc(self, absolute: str) -> None:
         try:
-            source = os.path.normpath(importlib.util.source_from_cache(absolute))
+            source = importlib.util.source_from_cache(absolute)
         except (ValueError, NotImplementedError):
             source = None
         if source is None and self.frames.relative(absolute) is None:
