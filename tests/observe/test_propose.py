@@ -56,8 +56,10 @@ class ProposerTest(unittest.TestCase):
         self.assertEqual(self.requirements({"data/none.yml": ["stat"]}), {("data", True)})
         self.assertEqual(self.requirements({"none.yml": ["stat"]}), {EVERYTHING})
 
-    def test_a_missing_directory_listed_requires_itself(self):
-        self.assertEqual(self.requirements({"data/empty": ["list"]}), {("data/empty", True)})
+    def test_a_missing_directory_widens_to_its_nearest_ancestor_holding_a_file(self):
+        self.assertEqual(self.requirements({"data/empty": ["list"]}), {("data", True)})
+        self.assertEqual(self.requirements({"data/gone/none.yml": ["stat"]}), {("data", True)})
+        self.assertEqual(self.requirements({"other/out.txt": ["stat"]}), {EVERYTHING})
 
     def test_a_root_listing_requires_every_file_but_a_root_stat_nothing(self):
         self.assertEqual(self.requirements({"": ["list"]}), {EVERYTHING})
@@ -68,7 +70,7 @@ class ProposerTest(unittest.TestCase):
 
     def test_git_ignored_paths_require_nothing(self):
         self.assertEqual(self.requirements({"build/out.txt": ["stat"]}), set())
-        self.assertEqual(self.requirements({"other/out.txt": ["stat"]}), {("other", True)})
+        self.assertEqual(self.requirements({"data/out.txt": ["stat"]}), {("data", True)})
 
     def test_global_inputs_and_conftests_require_nothing(self):
         accesses = {"shared/s.yml": ["read"], "shared": ["list"], "shared/new.yml": ["stat"], "sub/conftest.py": ["read"]}
@@ -87,7 +89,7 @@ class ProposerTest(unittest.TestCase):
 
     def test_a_missing_path_beyond_a_link_requires_the_link_and_the_parent_it_reaches(self):
         self.assertEqual(self.requirements({"alias/none.yml": ["stat"]}), {("alias", False), ("data", True)})
-        self.assertEqual(self.requirements({"alias/gone/none.yml": ["stat"]}), {("alias", False), ("data/gone", True)})
+        self.assertEqual(self.requirements({"alias/gone/none.yml": ["stat"]}), {("alias", False), ("data", True)})
 
     def test_the_git_directory_requires_nothing(self):
         self.assertEqual(self.requirements({".git/config": ["read"], ".git": ["list"]}), set())
@@ -98,11 +100,12 @@ class ProposerTest(unittest.TestCase):
         self.assertEqual(reduced(found | {EVERYTHING}), {EVERYTHING})
 
     def test_rendered_values_select_their_path_only_and_hold_no_whitespace(self):
-        cases = (("my dir/my file.txt", False), ("my dir", True), ("data/a.yml", False), ("data", True))
+        cases = (("my dir/my file.txt", False), ("my dir", True), ("data/a.yml", False), ("data", True), ("data/\udcff.yml", False))
         for path, tree in cases:
             with self.subTest(path=path, tree=tree):
                 (value,) = rendered({(path, tree)})
                 self.assertEqual(value.split(), [value])
+                self.assertTrue(value.isascii())
                 inside, outside = (f"{path}/x", f"{path}x/y") if tree else (path, f"{path}x")
                 self.assertTrue(matcher(value).search(inside))
                 self.assertFalse(matcher(value).search(outside))

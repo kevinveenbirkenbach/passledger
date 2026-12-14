@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from passledger.config import Config
+from passledger.config import PYTHONPATH, Config
 from passledger.gitfs import environment
 from passledger.observe.recorder import REPORT_ENV, ROOT_ENV
 
@@ -48,10 +48,14 @@ def record(config: Config, suite: str, tests: list[str]) -> dict[str, Recording]
         interpreter, the one running passledger, with the suite's runner
         arguments plus the recorder plugin and without xdist, the cache
         provider and `PYTEST_ADDOPTS`, an empty fresh `PYTHONPYCACHEPREFIX`
-        and `PYTHONDONTWRITEBYTECODE=1`, so every module loads from its source.
+        and `PYTHONDONTWRITEBYTECODE=1`, so every module loads from its source;
+        `PYTHONPATH`, when set, is the configuration's root-relative form,
+        since pytest runs in the root.
     """
     argv = [sys.executable, "-m", "pytest", *PLUGINS, *config.suites[suite].runner_args]
     base = {key: value for key, value in environment(config.root).items() if key not in DROPPED}
+    if PYTHONPATH in base:
+        base[PYTHONPATH] = dict(config.relative_env)[PYTHONPATH]
     return {test: _record(config.root, argv, base, test) for test in tests}
 
 

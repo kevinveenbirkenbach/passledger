@@ -12,7 +12,8 @@ from passledger.patterns import matcher
 Requirement = tuple[str, bool]
 EVERYTHING: Requirement = ("", True)
 READS = frozenset({"list", "read"})
-SPECIAL = re.compile(r"[*?\s]")
+SURROGATES = re.compile(r"[\ud800-\udfff]")
+SPECIAL = re.compile(r"[*?\s\ud800-\udfff]")
 PROBE = "passledger-probe"
 
 
@@ -74,7 +75,9 @@ class Proposer:
             on the way, every file beneath a directory it listed, beneath the
             parent of a path it found missing, or beneath a directory it
             stat'ed without reading anything below it; `("", True)` means
-            every file. Writes, `.git`, conftests and git-ignored paths never count.
+            every file. A missing directory widens to its nearest ancestor
+            holding a file, so every covers value matches a file. Writes,
+            `.git`, conftests and git-ignored paths never count.
         """
         found: set[Requirement] = set()
         stated: list[str] = []
@@ -109,7 +112,12 @@ class Proposer:
     def _missing(self, path: str, seen: set[str]) -> set[Requirement]:
         if path in self.ignored or not self._counts(path, set()):
             return set()
-        return self._tree(path if "list" in seen else _parent(path))
+        return self._tree(self._filled(path if "list" in seen else _parent(path)))
+
+    def _filled(self, directory: str) -> str:
+        while directory and not self.tree.beneath(directory):
+            directory = _parent(directory)
+        return directory
 
     def _anchored(self, directory: str, anchors: set[str]) -> bool:
         return self._global_tree(directory) or any(anchor.startswith(f"{directory}/") for anchor in anchors)
@@ -178,9 +186,10 @@ def rendered(requirements: set[Requirement]) -> list[str]:
 
     Returns:
         Their covers values, sorted: a path, or `<dir>/**` for every file
-        beneath a directory and `**` for every file; a path holding `*`, `?`
-        or whitespace, or starting with `re:`, becomes an anchored `re:`
-        expression with its whitespace escaped, since values split on it.
+        beneath a directory and `**` for every file; a path holding `*`, `?`,
+        whitespace or an undecodable byte, or starting with `re:`, becomes an
+        anchored `re:` expression with its whitespace and undecodable bytes
+        escaped, since values split on whitespace and the file is UTF-8.
     """
     return sorted(_value(path, tree) for path, tree in requirements)
 
@@ -211,7 +220,7 @@ def _escaped(text: str) -> str:
 
 
 def _character(char: str) -> str:
-    if not char.isspace():
+    if not char.isspace() and not SURROGATES.match(char):
         return re.escape(char)
     code = ord(char)
     return f"\\x{code:02x}" if code < 0x100 else f"\\U{code:08x}"

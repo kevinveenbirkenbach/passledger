@@ -1,5 +1,8 @@
+import contextlib
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from passledger.observe.write import write
@@ -54,6 +57,30 @@ class ObserveCommandTest(unittest.TestCase):
     def test_check_passes_once_the_fix_is_declared(self):
         write(self.repo.root / "tests/test_narrow_bad.py", ("data/a.yml", "data/b.yml"))
         self.assertEqual(self.repo.run("observe", "--suite", "unit", "--check", "tests/test_narrow_bad.py")[:2], (0, ""))
+
+
+class OutsideTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}))
+        self.repo = Repo({"data/a.yml": "a: 1\n", "tests/test_wide.py": HEADER + READ_A}, CONFIG)
+        self.addCleanup(self.repo.close)
+
+    def test_a_test_file_linked_outside_the_repository_is_neither_run_nor_written(self):
+        target = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_ext.py"
+        target.write_text(HEADER + READ_A, encoding="utf-8")
+        (self.repo.root / "tests/test_ext.py").symlink_to(target)
+        self.repo.commit("link")
+        code, out, _ = self.repo.run("observe", "--suite", "unit", "--write")
+        self.assertEqual((code, out.splitlines()), (0, ["tests/test_wide.py: covers: data/a.yml"]))
+        self.assertEqual(target.read_text(encoding="utf-8"), HEADER + READ_A)
+
+    def test_a_relative_import_path_is_read_from_the_caller_and_handed_on_from_the_root(self):
+        self.repo.write({"lib/helper.py": "VALUE = 1\n", "tests/test_wide.py": "import helper\n" + HEADER + READ_A})
+        self.repo.commit("helper")
+        self.enterContext(contextlib.chdir(self.repo.root / "tests"))
+        with mock.patch.dict(os.environ, {"PYTHONPATH": os.pathsep.join(["../lib", search_path()])}):
+            (result,) = observed(self.repo, False).results
+        self.assertEqual(result.reasons, {})
 
 
 class RunnerArgumentsTest(unittest.TestCase):

@@ -72,7 +72,9 @@ def ignored_paths(root: Path, paths: set[str]) -> set[str]:
 
     Returns:
         Those git ignores, asked in one call; a tracked path never counts as
-        ignored, and a path is never read as a pathspec.
+        ignored, and a path is never read as a pathspec. When git refuses the
+        call, for example for a path inside a submodule or beyond a symbolic
+        link, each path is asked alone and a refused one counts as not ignored.
     """
     if not paths:
         return set()
@@ -80,9 +82,11 @@ def ignored_paths(root: Path, paths: set[str]) -> set[str]:
     done = subprocess.run(
         ["git", "check-ignore", "--stdin", "-z"], cwd=root, input=os.fsencode(listed), capture_output=True, env=environment(root)
     )
-    if done.returncode > 1:
-        raise subprocess.CalledProcessError(done.returncode, done.args, done.stdout, done.stderr)
-    return {path.removeprefix("./") for path in _z(os.fsdecode(done.stdout))}
+    if done.returncode <= 1:
+        return {path.removeprefix("./") for path in _z(os.fsdecode(done.stdout))}
+    if len(paths) == 1:
+        return set()
+    return set().union(*(ignored_paths(root, {path}) for path in paths))
 
 
 def toplevel(start: Path) -> Path:

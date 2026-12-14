@@ -29,6 +29,10 @@ class GlobTest(unittest.TestCase):
         self.assertTrue(matcher("tests/**/test_*.py").search("tests/test_a.py"))
         self.assertTrue(matcher("tests/**/test_*.py").search("tests/x/y/test_a.py"))
 
+    def test_double_star_crosses_a_newline_in_a_name(self):
+        self.assertTrue(matcher("**").search("data/x\ny"))
+        self.assertTrue(matcher("data/**").search("data/x\ny"))
+
     def test_glob_is_anchored_at_both_ends(self):
         self.assertFalse(matcher("a.py").search("x/a.py"))
         self.assertFalse(matcher("a.py").search("a.pyc"))

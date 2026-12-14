@@ -52,7 +52,7 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
         else:
             out.append(re.escape(pattern[i]))
             i += 1
-    return re.compile(r"\A" + "".join(out) + r"\Z")
+    return re.compile(r"\A" + "".join(out) + r"\Z", re.DOTALL)
 
 
 def matcher(value: str) -> re.Pattern[str]:

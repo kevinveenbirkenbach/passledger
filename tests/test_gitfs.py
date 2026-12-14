@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from passledger.gitfs import Tree, worktree_blobs
+from passledger.gitfs import Tree, ignored_paths, worktree_blobs
 from tests.repo import CONFIG, Repo
 
 LINKS = {
@@ -187,3 +187,11 @@ class WorktreeBlobsTest(unittest.TestCase):
         for name in names:
             with self.subTest(name):
                 self.assertNotEqual(blobs[name], blobs["a.py"])
+
+
+class IgnoredPathsTest(unittest.TestCase):
+    def test_a_path_git_refuses_counts_as_not_ignored_and_spares_the_others(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        (repo.root / "link").symlink_to("build")
+        self.assertEqual(ignored_paths(repo.root, {"link/x.yml", "build/x.yml", "a.py"}), {"build/x.yml"})

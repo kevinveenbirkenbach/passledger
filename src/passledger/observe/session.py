@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import NamedTuple
 
-from passledger.config import Config
+from passledger.config import Config, inside
 from passledger.fingerprint import Inputs
 from passledger.gitfs import Tree, worktree_blobs, worktree_links
 from passledger.observe.propose import Proposer, reduced, rendered
@@ -68,7 +68,7 @@ def observe(config: Config, suite: str, scope: list[str], check: bool) -> Observ
     """
     tracked = worktree_blobs(config.root)
     inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
-    tests = [test for test in candidates(config, suite, inputs.files, scope) if test.endswith(".py")]
+    tests = [test for test in candidates(config, suite, inputs.files, scope) if test.endswith(".py") and inside(config.root, config.root / test)]
     chosen = [test for test in tests if _chosen(inputs, test, check)]
     recordings = record(config, suite, chosen)
     proposer = Proposer(inputs, recordings.values())
