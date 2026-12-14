@@ -70,7 +70,7 @@ class RecorderTest(unittest.TestCase):
         repo.write({cached("mapped"): "compiled", cached("gone"): "compiled"})
         (repo.root / "hop").symlink_to("data/nested")
         repo.commit("hop")
-        programs = os.pathsep.join([str(PROGRAMS), os.environ.get("PATH", os.defpath)])
+        programs = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
         with mock.patch.dict(os.environ, {"PYTHONPATH": search_path(folder.name), "PATH": programs}):
             cls.observation = observed(repo, False)
         cls.results = {result.test: result for result in cls.observation.results}

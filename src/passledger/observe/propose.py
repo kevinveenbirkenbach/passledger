@@ -45,9 +45,14 @@ class Proposer:
         if real is not None and self.tree.beneath(real):
             return "dir", real, passed
         if real is None and not passed:
-            lexical = posixpath.normpath(path)
-            return "outside" if lexical == ".." or lexical.startswith("../") else "missing", lexical, passed
+            return *self._unresolved(path), passed
         return "missing", self._located(path) if passed else real, passed
+
+    def _unresolved(self, path: str) -> tuple[str, str]:
+        lexical = posixpath.normpath(path)
+        if lexical == ".." or lexical.startswith("../"):
+            return "outside", lexical
+        return "missing", self._located(path)
 
     def _located(self, path: str) -> str:
         head, tail = path, []

@@ -97,6 +97,11 @@ class ProposerTest(unittest.TestCase):
     def test_the_git_directory_requires_nothing(self):
         self.assertEqual(self.requirements({".git/config": ["read"], ".git": ["list"]}), set())
 
+    def test_a_parent_step_after_a_missing_directory_requires_where_that_directory_would_be(self):
+        self.assertEqual(self.requirements({"other/../data/a.yml": ["read"]}), {EVERYTHING})
+        self.assertEqual(self.requirements({"data/../other/x.yml": ["stat"]}), {EVERYTHING})
+        self.assertEqual(self.requirements({"data/../data/none.yml": ["stat"]}), {("data", True)})
+
     def test_a_parent_step_out_of_the_repository_requires_nothing(self):
         self.assertEqual(self.requirements({"../outside.txt": ["read"], "data/../../outside": ["list"]}), set())
 
