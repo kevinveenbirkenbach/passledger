@@ -146,29 +146,31 @@ class ProposerTest(unittest.TestCase):
         self.assertEqual(outside, {("data/b.yml", False)})
         self.assertEqual(proposer.fix(needs, outside), ["data/a.yml", "data/b.yml"])
 
-    def test_a_tree_is_covered_only_by_inputs_that_hold_every_new_file_beneath_it(self):
+    def test_a_tree_is_covered_only_by_a_value_naming_it_or_an_ancestor_as_a_whole_tree(self):
         proposer, _ = self.proposer({})
-        wide = Needs(("data/**",), ("tests/test_x.py",), True)
-        files = Needs(("data/*.yml", "data/nested/*.yml"), ("tests/test_x.py",), True)
-        self.assertEqual(proposer.uncovered({("data", True)}, wide), set())
-        self.assertEqual(proposer.uncovered({("data", True)}, files), {("data", True)})
-
-    def test_a_tree_is_covered_only_by_one_value_that_holds_every_depth_beneath_it(self):
-        proposer, _ = self.proposer({})
-        depths = Needs(("data/*", "data/*/*"), ("tests/test_x.py",), True)
-        self.assertEqual(proposer.uncovered({("data", True)}, depths), {("data", True)})
-
-    def test_a_tree_is_not_covered_by_values_that_name_the_probes(self):
-        proposer, _ = self.proposer({})
-        named = Needs(("data/*", "data/*/*", "data/**/passledger-probe"), ("tests/test_x.py",), True)
-        self.assertEqual(proposer.uncovered({("data", True)}, named), {("data", True)})
-
-    def test_a_tree_is_covered_only_by_values_that_also_match_its_entry(self):
-        proposer, _ = self.proposer({})
-        descendants = Needs(("re:\\Adata/nested/",), ("tests/test_x.py",), True)
-        entry = Needs(("data/nested/**",), ("tests/test_x.py",), True)
-        self.assertEqual(proposer.uncovered({("data/nested", True)}, descendants), {("data/nested", True)})
-        self.assertEqual(proposer.uncovered({("data/nested", True)}, entry), set())
+        covered = (
+            ("data/nested", ("data/nested/**",)),
+            ("data/nested", ("data/**",)),
+            ("data/nested", ("**",)),
+            ("data/nested", ("data/**/**",)),
+            ("my dir", tuple(rendered({("my dir", True)}))),
+        )
+        partial = (
+            ("data", ("data/*.yml", "data/nested/*.yml")),
+            ("data", ("data", "data/*", "data/*/*", "data/**/x")),
+            ("data", ("data/*", "re:\\Adata(?:/[0-9a-f]+)*\\Z")),
+            ("data", ("re:\\Adata(?:/\\d.*)?\\Z",)),
+            ("data", ("re:\\Adata/.*", "data")),
+            ("data", ("**/*.yml",)),
+            ("data/nested", ("re:\\Adata/nested/",)),
+            ("data/nested", ("data/nested/*/**",)),
+        )
+        cases = [(path, patterns, set()) for path, patterns in covered]
+        cases += [(path, patterns, {(path, True)}) for path, patterns in partial]
+        for path, patterns, expected in cases:
+            with self.subTest(path=path, patterns=patterns):
+                needs = Needs(patterns, ("tests/test_x.py",), True)
+                self.assertEqual(proposer.uncovered({(path, True)}, needs), expected)
 
 
 class SelectsEveryTest(unittest.TestCase):

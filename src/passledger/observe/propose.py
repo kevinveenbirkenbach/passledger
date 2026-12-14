@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import posixpath
 import re
-import secrets
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 
@@ -16,7 +15,6 @@ EVERYTHING: Requirement = ("", True)
 READS = frozenset({"list", "read"})
 SURROGATES = re.compile(r"[\ud800-\udfff]")
 SPECIAL = re.compile(r"[*?\s\ud800-\udfff]")
-PROBE = secrets.token_hex(16)
 
 
 class Proposer:
@@ -162,28 +160,16 @@ class Proposer:
 
         Returns:
             The requirements its declared and the global inputs do not cover:
-            a file outside them, or a directory whose own entry they miss, so
-            a link replacing it would go unseen, beneath which a file outside
-            them lies, or beneath which a new file or directory under a name
-            no value can anticipate would fall outside the one value that
-            must hold every depth.
+            a file outside them, or a directory for which neither it nor an
+            ancestor is named as a whole tree, by `**`, `<dir>/**` or the
+            `re:` form `rendered` gives a tree; any other value, however
+            wide, is taken to hold only the files it matches today, since
+            no finite sample of new paths proves it holds every one.
         """
         config = self.inputs.config
         files = {*needs.own, *self.inputs.matches(needs.patterns), *self.inputs.matches(config.global_inputs)}
-        compiled = [matcher(value) for value in (*needs.patterns, *config.global_inputs)]
-        return {requirement for requirement in requirements if not self._covered(requirement, files, compiled)}
-
-    def _covered(self, requirement: Requirement, files: set[str], compiled: list[re.Pattern[str]]) -> bool:
-        path, tree = requirement
-        if not tree:
-            return path in files
-        prefix = f"{path}/" if path else ""
-        if path and not any(pattern.search(path) for pattern in compiled):
-            return False
-        probes = (f"{prefix}{PROBE}", f"{prefix}{PROBE}/{PROBE}")
-        if not any(all(pattern.search(probe) for probe in probes) for pattern in compiled):
-            return False
-        return all(f"{prefix}{child}" in files for child in self.tree.beneath(path))
+        values = {_collapsed(value) for value in (*needs.patterns, *config.global_inputs)}
+        return {requirement for requirement in requirements if not _covered(requirement, files, values)}
 
     def fix(self, needs: Needs, outside: set[Requirement]) -> list[str]:
         """
@@ -230,6 +216,26 @@ def rendered(requirements: set[Requirement]) -> list[str]:
         escaped, since values split on whitespace and the file is UTF-8.
     """
     return sorted(_value(path, tree) for path, tree in requirements)
+
+
+def _covered(requirement: Requirement, files: set[str], values: set[str]) -> bool:
+    path, tree = requirement
+    if not tree:
+        return path in files
+    return any(_value(base, True) in values for base in _ancestors(path))
+
+
+def _collapsed(value: str) -> str:
+    while not value.startswith("re:") and value.endswith("/**/**"):
+        value = value[:-3]
+    return value
+
+
+def _ancestors(path: str) -> Iterable[str]:
+    while path:
+        yield path
+        path = _parent(path)
+    yield ""
 
 
 def _value(path: str, tree: bool) -> str:
