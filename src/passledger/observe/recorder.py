@@ -177,9 +177,9 @@ class Recorder:
             source = importlib.util.source_from_cache(absolute)
         except (ValueError, NotImplementedError):
             source = None
-        if source is None and self.frames.relative(absolute) is None:
+        if source is None and self.frames.relative(os.path.normpath(absolute)) is None:
             return
-        if source is not None and self.frames.relative(source) is None:
+        if source is not None and self.frames.relative(os.path.normpath(source)) is None:
             return
         if source is not None and self._exists(source):
             self._note(source, "read")

@@ -1,6 +1,7 @@
 import os
 import py_compile
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -67,7 +68,14 @@ class RecorderTest(unittest.TestCase):
     def setUpClass(cls):
         folder = library()
         cls.addClassCleanup(folder.cleanup)
-        repo = Repo(DATA | {f"tests/test_{name}.py": HEADER + body for name, body in BODIES.items()}, CONFIG)
+        outside = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(outside.cleanup)
+        stray = Path(outside.name) / PYC
+        stray.parent.mkdir()
+        stray.write_bytes(b"compiled")
+        reach = f'ROOT / ".." / "{Path(outside.name).name}" / "{PYC}"'
+        bodies = BODIES | {"outside_pyc": f"def test_outside_pyc():\n    assert ({reach}).read_bytes()\n"}
+        repo = Repo(DATA | {f"tests/test_{name}.py": HEADER + body for name, body in bodies.items()}, CONFIG)
         cls.addClassCleanup(repo.close)
         py_compile.compile(str(repo.root / "lib/bypath.py"), cfile=str(repo.root / cached("bypath")), doraise=True)
         repo.write({cached("mapped"): "compiled", cached("gone"): "compiled", f"data/{PYC}": "compiled", "data/config.py": "VALUE = 5\n"})
@@ -121,6 +129,9 @@ class RecorderTest(unittest.TestCase):
 
     def test_a_compiled_module_read_after_a_link_and_a_parent_step_maps_to_the_source_where_the_link_leads(self):
         self.assertEqual(self.proposal("updir_pyc"), ["data/config.py", "hop"])
+
+    def test_a_compiled_module_without_source_reached_by_a_parent_step_out_of_the_repository_proposes_nothing(self):
+        self.assertEqual(self.proposal("outside_pyc"), ["tests/test_outside_pyc.py"])
 
     def test_the_static_import_closure_is_dropped_but_a_dynamic_import_stays(self):
         self.assertEqual(self.proposal("closure"), ["lib/dynamic.py"])
