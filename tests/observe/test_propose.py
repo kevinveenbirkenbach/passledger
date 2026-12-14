@@ -150,6 +150,18 @@ class ProposerTest(unittest.TestCase):
         depths = Needs(("data/*", "data/*/*"), ("tests/test_x.py",), True)
         self.assertEqual(proposer.uncovered({("data", True)}, depths), {("data", True)})
 
+    def test_a_tree_is_not_covered_by_values_that_name_the_probes(self):
+        proposer, _ = self.proposer({})
+        named = Needs(("data/*", "data/*/*", "data/**/passledger-probe"), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.uncovered({("data", True)}, named), {("data", True)})
+
+    def test_a_tree_is_covered_only_by_values_that_also_match_its_entry(self):
+        proposer, _ = self.proposer({})
+        descendants = Needs(("re:\\Adata/nested/",), ("tests/test_x.py",), True)
+        entry = Needs(("data/nested/**",), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.uncovered({("data/nested", True)}, descendants), {("data/nested", True)})
+        self.assertEqual(proposer.uncovered({("data/nested", True)}, entry), set())
+
 
 class SelectsEveryTest(unittest.TestCase):
     @classmethod

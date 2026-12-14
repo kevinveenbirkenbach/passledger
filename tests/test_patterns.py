@@ -37,6 +37,11 @@ class GlobTest(unittest.TestCase):
         self.assertTrue(matcher("data/nested/**").search("data/nested"))
         self.assertFalse(matcher("data/nested/**").search("data/nestedX"))
 
+    def test_a_run_of_trailing_double_stars_also_matches_the_entry_itself(self):
+        self.assertTrue(matcher("data/**/**").search("data"))
+        self.assertTrue(matcher("data/**/**").search("data/x/y"))
+        self.assertFalse(matcher("data/**/**").search("dataX"))
+
     def test_glob_is_anchored_at_both_ends(self):
         self.assertFalse(matcher("a.py").search("x/a.py"))
         self.assertFalse(matcher("a.py").search("a.pyc"))

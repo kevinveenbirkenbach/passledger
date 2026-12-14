@@ -32,11 +32,13 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
         pattern: a repository-relative glob; `**` crosses directories, `*`
             and `?` do not, and a trailing `/**` also matches the path
             before it, so `data/**` selects the entry `data` itself when it
-            is a link.
+            is a link; a run of trailing `/**` counts as one.
 
     Returns:
         The compiled expression matching a whole path.
     """
+    while pattern.endswith("/**/**"):
+        pattern = pattern[:-3]
     out = []
     i = 0
     while i < len(pattern):

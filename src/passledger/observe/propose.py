@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import secrets
 from collections.abc import Iterable
 from pathlib import PurePosixPath
 
@@ -15,7 +16,7 @@ EVERYTHING: Requirement = ("", True)
 READS = frozenset({"list", "read"})
 SURROGATES = re.compile(r"[\ud800-\udfff]")
 SPECIAL = re.compile(r"[*?\s\ud800-\udfff]")
-PROBE = "passledger-probe"
+PROBE = secrets.token_hex(16)
 
 
 class Proposer:
@@ -140,8 +141,11 @@ class Proposer:
 
         Returns:
             The requirements its declared and the global inputs do not cover:
-            a file outside them, or a directory beneath which a file outside
-            them lies or a new file or directory would fall outside them.
+            a file outside them, or a directory whose own entry they miss, so
+            a link replacing it would go unseen, beneath which a file outside
+            them lies, or beneath which a new file or directory under a name
+            no value can anticipate would fall outside the one value that
+            must hold every depth.
         """
         config = self.inputs.config
         files = {*needs.own, *self.inputs.matches(needs.patterns), *self.inputs.matches(config.global_inputs)}
@@ -153,6 +157,8 @@ class Proposer:
         if not tree:
             return path in files
         prefix = f"{path}/" if path else ""
+        if path and not any(pattern.search(path) for pattern in compiled):
+            return False
         probes = (f"{prefix}{PROBE}", f"{prefix}{PROBE}/{PROBE}")
         if not any(all(pattern.search(probe) for probe in probes) for pattern in compiled):
             return False
