@@ -51,6 +51,10 @@ class ProposerTest(unittest.TestCase):
         proposer, recording = self.proposer(accesses)
         return proposer.requirements(recording.accesses, set(own))
 
+    def reasons(self, accesses):
+        proposer, recording = self.proposer(accesses)
+        return proposer.reasons(recording.accesses)
+
     def test_a_listing_requires_every_file_beneath_the_directory(self):
         self.assertEqual(self.requirements({"data": ["list"]}), {("data", True)})
         self.assertEqual(self.requirements({"data/a.yml": ["read"]}), {("data/a.yml", False)})
@@ -97,13 +101,17 @@ class ProposerTest(unittest.TestCase):
     def test_the_git_directory_requires_nothing(self):
         self.assertEqual(self.requirements({".git/config": ["read"], ".git": ["list"]}), set())
 
-    def test_a_parent_step_after_a_missing_directory_requires_where_that_directory_would_be(self):
-        self.assertEqual(self.requirements({"other/../data/a.yml": ["read"]}), {EVERYTHING})
+    def test_a_parent_step_after_an_existing_directory_requires_where_it_leads(self):
         self.assertEqual(self.requirements({"data/../other/x.yml": ["stat"]}), {EVERYTHING})
         self.assertEqual(self.requirements({"data/../data/none.yml": ["stat"]}), {("data", True)})
-        self.assertEqual(self.requirements({"data/missing/../../other/a.yml": ["read"]}), {EVERYTHING})
-        self.assertEqual(self.requirements({"data/gone/x/../../none.yml": ["stat"]}), {("data", True)})
-        self.assertEqual(self.requirements({"data/nested/gone/../none.yml": ["stat"]}), {("data/nested", True)})
+
+    def test_a_parent_step_after_a_component_that_is_no_directory_is_unresolvable(self):
+        paths = ("other/../data/a.yml", "data/missing/../../other/a.yml", "data/gone/x/../../none.yml", "data/nested/gone/../none.yml")
+        for path in (*paths, "alias/gone/../none.yml", "data/a.yml/../b.yml"):
+            with self.subTest(path=path):
+                self.assertEqual(self.reasons({path: ["stat"]}), {"unresolvable": [path]})
+        kept = {"data/../data/none.yml": ["stat"], "alias/../lib/a.py": ["read"], "../outside.txt": ["read"], "data/gone/../new.yml": ["write"]}
+        self.assertEqual(self.reasons(kept), {})
 
     def test_a_parent_step_out_of_the_repository_requires_nothing(self):
         self.assertEqual(self.requirements({"../outside.txt": ["read"], "data/../../outside": ["list"]}), set())

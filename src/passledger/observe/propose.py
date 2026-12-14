@@ -101,6 +101,27 @@ class Proposer:
         anchors = own | {path for path, _ in found}
         return found | {(directory, True) for directory in stated if not self._anchored(directory, anchors)}
 
+    def reasons(self, accesses: dict[str, tuple[str, ...]]) -> dict[str, list[str]]:
+        """
+        Args:
+            accesses: repository-relative path to the kinds of access a recording saw.
+
+        Returns:
+            Why no proposal can hold the recording: `unresolvable` with every
+            path it reads whose `..` follows a component that is no
+            directory, since a link placed there later would send the `..`
+            beside its target, where no fingerprint follows; empty otherwise.
+        """
+        found = sorted(path for path, kinds in accesses.items() if set(kinds) - {"write"} and self._dangling(path))
+        return {"unresolvable": found} if found else {}
+
+    def _dangling(self, path: str) -> bool:
+        parts = PurePosixPath(path).parts
+        return any(self._stops("/".join(parts[:index])) for index, part in enumerate(parts) if part == "..")
+
+    def _stops(self, before: str) -> bool:
+        return self.tree.resolve(before)[0] not in (None, "") and self.tree.resolve(f"{before}/..")[0] is None
+
     def _needed(self, path: str, seen: set[str], own: set[str]) -> tuple[set[Requirement], str | None]:
         kind, real, passed = self._kind(path)
         links = {(link, False) for link in passed if self._counts(link, own)}

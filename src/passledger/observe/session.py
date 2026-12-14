@@ -85,8 +85,9 @@ def _chosen(inputs: Inputs, test: str, check: bool) -> bool:
 
 
 def _result(proposer: Proposer, test: str, recording: Recording, check: bool) -> Result:
-    if recording.reasons:
-        return Result(test, recording.reasons, EVERY_FILE if check else (), ())
+    reasons = recording.reasons or proposer.reasons(recording.accesses)
+    if reasons:
+        return Result(test, reasons, EVERY_FILE if check else (), ())
     needs = proposer.inputs.of(test)
     requirements = proposer.requirements(recording.accesses, set(needs.own))
     if check:
