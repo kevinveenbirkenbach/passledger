@@ -29,7 +29,10 @@ class Directive(NamedTuple):
 def glob_regex(pattern: str) -> re.Pattern[str]:
     """
     Args:
-        pattern: a repository-relative glob; `**` crosses directories, `*` and `?` do not.
+        pattern: a repository-relative glob; `**` crosses directories, `*`
+            and `?` do not, and a trailing `/**` also matches the path
+            before it, so `data/**` selects the entry `data` itself when it
+            is a link.
 
     Returns:
         The compiled expression matching a whole path.
@@ -37,7 +40,10 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
     out = []
     i = 0
     while i < len(pattern):
-        if pattern.startswith("**/", i):
+        if i > 0 and pattern[i:] == "/**":
+            out.append("(?:/.*)?")
+            i += 3
+        elif pattern.startswith("**/", i):
             out.append("(?:.*/)?")
             i += 3
         elif pattern.startswith("**", i):

@@ -24,7 +24,7 @@ A test file's fingerprint never holds the other test files selected beside it: h
 
 ### The `covers:` directive
 
-A test declares what else it reads in a comment, in its own comment syntax. A value is a glob (`**` crosses directories, `*` does not) or, prefixed with `re:`, a regular expression over the repository-relative path; a line may hold several values separated by whitespace, so a regular expression spells a space as `\s`:
+A test declares what else it reads in a comment, in its own comment syntax. A value is a glob (`**` crosses directories, `*` does not, and a trailing `/**` also matches the path before it, so `data/**` still covers `data` once it becomes a symbolic link) or, prefixed with `re:`, a regular expression over the repository-relative path; a line may hold several values separated by whitespace, so a regular expression spells a space as `\s`:
 
 ```python
 # covers: roles/app/vars/main.yml

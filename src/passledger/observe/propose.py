@@ -210,7 +210,7 @@ def _value(path: str, tree: bool) -> str:
         return "**"
     if not _special(path):
         return f"{path}/**" if tree else path
-    end = "/" if tree else r"\Z"
+    end = r"(?:/|\Z)" if tree else r"\Z"
     return f"re:\\A{_escaped(path)}{end}"
 
 
