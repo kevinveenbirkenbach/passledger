@@ -250,5 +250,6 @@ def _spanned(path: str) -> str:
     parts = PurePosixPath(path).parts
     if ".." not in parts:
         return path
-    reached = [posixpath.normpath("/" + "/".join(parts[:end])) for end in range(1, len(parts) + 1)]
+    first = max(parts.index("..") - 1, 0)
+    reached = [posixpath.normpath("/" + "/".join(parts[:end])) for end in range(first, len(parts) + 1)]
     return posixpath.commonpath(reached).lstrip("/")
