@@ -144,12 +144,12 @@ class RecorderTest(unittest.TestCase):
         self.assertGreater(self.observation.ignored["ansible-core libc lookup"], 0)
         self.assertGreater(self.observation.ignored["ansible-core uuid.getnode"], 0)
 
-    @unittest.skipUnless(CALLS_AUDITED, "Python before 3.13 raises no ctypes.call_function")
+    @unittest.skipUnless(CALLS_AUDITED, "Python before 3.14 raises no ctypes.call_function for an ordinary call")
     def test_a_load_only_probe_is_ignored_where_python_audits_foreign_calls(self):
         self.assertEqual(self.proposal("selinux_load"), ["tests/test_selinux_load.py"])
         self.assertGreater(self.observation.ignored["ansible-core libselinux load"], 0)
 
-    @unittest.skipIf(CALLS_AUDITED, "Python 3.13 and later raise ctypes.call_function")
+    @unittest.skipIf(CALLS_AUDITED, "Python 3.14 and later raise ctypes.call_function for an ordinary call")
     def test_a_load_only_probe_counts_where_python_hides_foreign_calls(self):
         self.assertIn("ctypes", self.reasons("selinux_load"))
 

@@ -11,7 +11,7 @@ LOADS = frozenset({"ctypes.dlopen", "ctypes.dlsym", "ctypes.dlsym/handle"})
 PROGRAM_ARGUMENT = {"subprocess.Popen": 0, "os.posix_spawn": 0, "os.exec": 0, "os.spawn": 1}
 FIND_LIBRARY = "ctypes.util.find_library"
 LOAD_AND_CALL = frozenset({"load", "call"})
-CALLS_AUDITED = sys.version_info >= (3, 13)
+CALLS_AUDITED = sys.version_info >= (3, 14)
 
 
 class Probe(NamedTuple):
@@ -56,8 +56,9 @@ def allowed(frames: Frames, event: str, args: tuple, frame: FrameType | None) ->
         standard library, by its module and file, never a repository frame;
         a process must come from the entry's standard library function and
         run one of its programs, a ctypes event must be of a class it allows;
-        an entry that allows loads but no calls matches only on Python 3.13
-        and later, since earlier versions raise no event for a foreign call.
+        an entry that allows loads but no calls matches only on Python 3.14
+        and later, since earlier versions raise no event for an ordinary
+        foreign call.
     """
     starter, passed = _starter(frames, frame)
     if starter is None or frames.repository(starter.f_code.co_filename):
