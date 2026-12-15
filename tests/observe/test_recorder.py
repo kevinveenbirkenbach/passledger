@@ -36,6 +36,7 @@ BODIES = {
     ),
     "mapped": f'def test_mapped():\n    assert (ROOT / "{cached("mapped")}").read_bytes()\n',
     "sourceless": f'def test_sourceless():\n    assert (ROOT / "{cached("gone")}").read_bytes()\n',
+    "linked_sourceless": f'def test_linked_sourceless():\n    assert (ROOT / "hop" / ".." / ".." / "{cached("gone")}").read_bytes()\n',
     "pyc_write": 'def test_pyc_write():\n    assert (ROOT / "scratch.pyc").write_bytes(b"x")\n',
     "updir": 'def test_updir():\n    assert (ROOT / "hop" / ".." / "a.yml").read_text()\n',
     "updir_pyc": f'def test_updir_pyc():\n    assert (ROOT / "hop" / ".." / "{PYC}").read_bytes()\n',
@@ -132,6 +133,9 @@ class RecorderTest(unittest.TestCase):
 
     def test_a_compiled_module_without_source_reached_by_a_parent_step_out_of_the_repository_proposes_nothing(self):
         self.assertEqual(self.proposal("outside_pyc"), ["tests/test_outside_pyc.py"])
+
+    def test_a_compiled_module_without_source_reached_by_a_link_and_parent_steps_back_into_the_repository_is_unrecordable(self):
+        self.assertIn("pyc without source", self.reasons("linked_sourceless"))
 
     def test_the_static_import_closure_is_dropped_but_a_dynamic_import_stays(self):
         self.assertEqual(self.proposal("closure"), ["lib/dynamic.py"])

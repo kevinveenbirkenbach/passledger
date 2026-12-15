@@ -177,14 +177,15 @@ class Recorder:
             source = importlib.util.source_from_cache(absolute)
         except (ValueError, NotImplementedError):
             source = None
-        if source is None and self.frames.relative(os.path.normpath(absolute)) is None:
-            return
-        if source is not None and self.frames.relative(os.path.normpath(source)) is None:
+        if self._outside(absolute if source is None else source):
             return
         if source is not None and self._exists(source):
             self._note(source, "read")
         else:
             self.flag("pyc without source", absolute)
+
+    def _outside(self, path: str) -> bool:
+        return all(self.frames.relative(form(path)) is None for form in (os.path.normpath, os.path.realpath))
 
     def _exists(self, path: str) -> bool:
         try:
