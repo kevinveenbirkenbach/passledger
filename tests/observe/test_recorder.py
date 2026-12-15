@@ -1,0 +1,185 @@
+import os
+import py_compile
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from passledger.observe.probes import CALLS_AUDITED
+from tests.observe.fixtures import (
+    CONFIG,
+    DATA,
+    HEADER,
+    cached,
+    library,
+    observed,
+    search_path,
+)
+from tests.repo import Repo
+
+PROGRAMS = Path(__file__).parent / "bin"
+PYC = f"__pycache__/config.{sys.implementation.cache_tag}.pyc"
+BODIES = {
+    "plain": "def test_plain():\n    assert ROOT\n",
+    "probe_root": 'def test_probe_root():\n    assert not os.path.exists(ROOT / "pytest.ini")\n',
+    "stat": 'def test_stat():\n    assert os.path.isfile(ROOT / "data" / "a.yml")\n',
+    "listing": 'def test_listing():\n    assert sorted(os.listdir(ROOT / "data"))\n',
+    "read": 'def test_read():\n    assert (ROOT / "data" / "a.yml").read_text()\n',
+    "missing": 'def test_missing():\n    assert not (ROOT / "data" / "nested" / "gone.yml").exists()\n',
+    "chdir": 'def test_chdir(monkeypatch):\n    monkeypatch.chdir(ROOT / "data" / "nested")\n    with open("c.yml") as handle:\n        assert handle.read()\n',
+    "relative": 'def test_relative():\n    assert not os.path.exists("c.yml")\n',
+    "bypath": (
+        "import importlib.util\n\n\ndef test_bypath():\n"
+        '    spec = importlib.util.spec_from_file_location("bypath", ROOT / "lib" / "bypath.py")\n'
+        "    module = importlib.util.module_from_spec(spec)\n    spec.loader.exec_module(module)\n    assert module.VALUE == 3\n"
+    ),
+    "mapped": f'def test_mapped():\n    assert (ROOT / "{cached("mapped")}").read_bytes()\n',
+    "sourceless": f'def test_sourceless():\n    assert (ROOT / "{cached("gone")}").read_bytes()\n',
+    "linked_sourceless": f'def test_linked_sourceless():\n    assert (ROOT / "hop" / ".." / ".." / "{cached("gone")}").read_bytes()\n',
+    "pyc_write": 'def test_pyc_write():\n    assert (ROOT / "scratch.pyc").write_bytes(b"x")\n',
+    "updir": 'def test_updir():\n    assert (ROOT / "hop" / ".." / "a.yml").read_text()\n',
+    "updir_pyc": f'def test_updir_pyc():\n    assert (ROOT / "hop" / ".." / "{PYC}").read_bytes()\n',
+    "closure": 'import importlib\n\nimport lib.static\n\n\ndef test_closure():\n    assert importlib.import_module("lib.dynamic").VALUE > lib.static.VALUE\n',
+    "process": 'import subprocess\n\n\ndef test_process():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n',
+    "sqlite": 'import sqlite3\n\n\ndef test_sqlite():\n    sqlite3.connect(":memory:").close()\n',
+    "ctypes": "import ctypes\n\n\ndef test_ctypes():\n    assert ctypes.CDLL(None)\n",
+    "lxml": "import lxml\n\n\ndef test_lxml():\n    assert lxml\n",
+    "unresolvable": (
+        "def test_unresolvable(tmp_path, monkeypatch):\n"
+        '    gone = tmp_path / "gone"\n    gone.mkdir()\n    monkeypatch.chdir(gone)\n    gone.rmdir()\n'
+        '    assert not os.path.exists("missing.txt")\n'
+    ),
+    "skipped": 'import pytest\n\n\ndef test_skipped():\n    pytest.skip("not here")\n',
+    "xfailed": "import pytest\n\n\n@pytest.mark.xfail(strict=True)\ndef test_xfailed():\n    assert ROOT is None\n",
+    "allowed": (
+        "import ansible.utils.display\nimport ansible.utils.vars\n\n\n"
+        "def test_allowed():\n    assert ansible.utils.display.PID and ansible.utils.vars.NODE\n"
+    ),
+    "selinux_load": "import ansible.module_utils.compat.selinux\n\n\ndef test_selinux_load():\n    assert ansible.module_utils.compat.selinux.LIB\n",
+    "unlisted": "import vendorlib.probe\n\n\ndef test_unlisted():\n    assert vendorlib.probe.NAME\n",
+    "self_probe": 'import ctypes.util\n\n\ndef test_self_probe():\n    assert ctypes.util.find_library("c")\n',
+    "selinux_call": "from ansible.module_utils.compat import selinux\n\n\ndef test_selinux_call():\n    assert selinux.pid()\n",
+    "ip_call": "from ansible.utils import vars as ansible_vars\n\n\ndef test_ip_call():\n    ansible_vars.link()\n",
+}
+
+
+class RecorderTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = library()
+        cls.addClassCleanup(folder.cleanup)
+        outside = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(outside.cleanup)
+        stray = Path(outside.name) / PYC
+        stray.parent.mkdir()
+        stray.write_bytes(b"compiled")
+        reach = f'ROOT / ".." / "{Path(outside.name).name}" / "{PYC}"'
+        bodies = BODIES | {"outside_pyc": f"def test_outside_pyc():\n    assert ({reach}).read_bytes()\n"}
+        repo = Repo(DATA | {f"tests/test_{name}.py": HEADER + body for name, body in bodies.items()}, CONFIG)
+        cls.addClassCleanup(repo.close)
+        py_compile.compile(str(repo.root / "lib/bypath.py"), cfile=str(repo.root / cached("bypath")), doraise=True)
+        repo.write({cached("mapped"): "compiled", cached("gone"): "compiled", f"data/{PYC}": "compiled", "data/config.py": "VALUE = 5\n"})
+        (repo.root / "hop").symlink_to("data/nested")
+        repo.commit("hop")
+        programs = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
+        with mock.patch.dict(os.environ, {"PYTHONPATH": search_path(folder.name), "PATH": programs}):
+            cls.observation = observed(repo, False)
+        cls.results = {result.test: result for result in cls.observation.results}
+
+    def proposal(self, name):
+        result = self.results[f"tests/test_{name}.py"]
+        self.assertEqual(result.reasons, {})
+        return list(result.values)
+
+    def reasons(self, name):
+        return set(self.results[f"tests/test_{name}.py"].reasons)
+
+    def test_a_file_a_test_stats_is_proposed(self):
+        self.assertEqual(self.proposal("stat"), ["data/a.yml"])
+
+    def test_a_listing_widens_to_every_file_beneath_the_directory(self):
+        self.assertEqual(self.proposal("listing"), ["data/**"])
+
+    def test_a_read_alone_does_not_widen(self):
+        self.assertEqual(self.proposal("read"), ["data/a.yml"])
+
+    def test_a_missing_path_widens_to_its_parent_directory(self):
+        self.assertEqual(self.proposal("missing"), ["data/nested/**"])
+
+    def test_a_relative_path_resolves_in_the_directory_the_test_changed_to(self):
+        self.assertEqual(self.proposal("chdir"), ["data/nested/c.yml"])
+
+    def test_a_relative_path_resolves_in_the_working_directory_otherwise(self):
+        self.assertEqual(self.proposal("relative"), ["**"])
+
+    def test_a_module_loaded_by_path_beside_a_warm_cache_proposes_its_source(self):
+        self.assertEqual(self.proposal("bypath"), ["lib/bypath.py"])
+
+    def test_an_opened_compiled_module_maps_to_its_source(self):
+        self.assertEqual(self.proposal("mapped"), ["lib/mapped.py"])
+
+    def test_a_compiled_module_without_source_is_unrecordable(self):
+        self.assertIn("pyc without source", self.reasons("sourceless"))
+
+    def test_writing_a_compiled_module_proposes_nothing(self):
+        self.assertEqual(self.proposal("pyc_write"), ["tests/test_pyc_write.py"])
+
+    def test_a_parent_step_after_a_link_resolves_where_the_link_leads(self):
+        self.assertEqual(self.proposal("updir"), ["data/a.yml", "hop"])
+
+    def test_a_compiled_module_read_after_a_link_and_a_parent_step_maps_to_the_source_where_the_link_leads(self):
+        self.assertEqual(self.proposal("updir_pyc"), ["data/config.py", "hop"])
+
+    def test_a_compiled_module_without_source_reached_by_a_parent_step_out_of_the_repository_proposes_nothing(self):
+        self.assertEqual(self.proposal("outside_pyc"), ["tests/test_outside_pyc.py"])
+
+    def test_a_compiled_module_without_source_reached_by_a_link_and_parent_steps_back_into_the_repository_is_unrecordable(self):
+        self.assertIn("pyc without source", self.reasons("linked_sourceless"))
+
+    def test_the_static_import_closure_is_dropped_but_a_dynamic_import_stays(self):
+        self.assertEqual(self.proposal("closure"), ["lib/dynamic.py"])
+
+    def test_probes_without_a_repository_frame_are_ignored(self):
+        self.assertEqual(self.proposal("plain"), ["tests/test_plain.py"])
+
+    def test_the_same_probe_from_a_repository_frame_counts(self):
+        self.assertEqual(self.proposal("probe_root"), ["**"])
+
+    def test_each_unrecordable_class_is_reported(self):
+        classes = {
+            "process": "process",
+            "sqlite": "sqlite",
+            "ctypes": "ctypes",
+            "lxml": "lxml",
+            "unresolvable": "unresolvable",
+            "skipped": "skipped",
+            "xfailed": "xfailed",
+        }
+        for name, reason in classes.items():
+            with self.subTest(name):
+                self.assertIn(reason, self.reasons(name))
+
+    def test_allowlisted_probes_of_a_library_frame_are_ignored_and_counted(self):
+        self.assertEqual(self.proposal("allowed"), ["tests/test_allowed.py"])
+        self.assertGreater(self.observation.ignored["ansible-core libc lookup"], 0)
+        self.assertGreater(self.observation.ignored["ansible-core uuid.getnode"], 0)
+
+    @unittest.skipUnless(CALLS_AUDITED, "Python before 3.14 raises no ctypes.call_function for an ordinary call")
+    def test_a_load_only_probe_is_ignored_where_python_audits_foreign_calls(self):
+        self.assertEqual(self.proposal("selinux_load"), ["tests/test_selinux_load.py"])
+        self.assertGreater(self.observation.ignored["ansible-core libselinux load"], 0)
+
+    @unittest.skipIf(CALLS_AUDITED, "Python 3.14 and later raise ctypes.call_function for an ordinary call")
+    def test_a_load_only_probe_counts_where_python_hides_foreign_calls(self):
+        self.assertIn("ctypes", self.reasons("selinux_load"))
+
+    def test_the_same_probe_from_an_unlisted_library_counts(self):
+        self.assertIn("process", self.reasons("unlisted"))
+
+    def test_the_same_probe_from_the_test_itself_counts(self):
+        self.assertIn("process", self.reasons("self_probe"))
+
+    def test_an_allowlisted_library_counts_beyond_its_probe(self):
+        self.assertIn("ctypes", self.reasons("selinux_call"))
+        self.assertIn("process", self.reasons("ip_call"))

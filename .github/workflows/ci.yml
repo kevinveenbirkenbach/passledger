@@ -19,6 +19,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install pytest for the observe tests
+        run: bash .github/scripts/install-test-dependencies.sh
+
       - name: Run the unit tests
         run: make test
 

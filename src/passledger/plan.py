@@ -43,7 +43,7 @@ def candidates(config: Config, suite: str, files: set[str], scope: list[str]) ->
     """
     if suite not in config.suites:
         raise ConfigError(f"unknown suite {suite!r}; configured: {sorted(config.suites)}")
-    tests = select(config.suites[suite], files)
+    tests = select(config.suites[suite].tests, files)
     if not scope or "." in scope:
         return tests
     prefixes = [s.rstrip("/") for s in scope]

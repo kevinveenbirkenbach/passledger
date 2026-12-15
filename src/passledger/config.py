@@ -8,11 +8,18 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from passledger.gitfs import ignored
 
 LEDGER_ENV = "PASSLEDGER_DB"
+PYTHONPATH = "PYTHONPATH"
+ADDOPTS = "PYTEST_ADDOPTS"
 CONFIG_FILE = "pyproject.toml"
+KEYS = frozenset(
+    {"ledger", "global", "salt-env", "python-roots", "base", "base-proof", "exempt", "baseline", "suite", "mirror", "default"}
+)
+SUITE_KEYS = frozenset({"name", "tests", "runner-args", "require-covers"})
 
 
 class _NameFormatter(string.Formatter):
@@ -64,15 +71,31 @@ def _fill(template: str, fields: dict[str, str | None]) -> str:
         raise ConfigError(f"template {template!r}: {exc!r}") from exc
 
 
+class Suite(NamedTuple):
+    """
+    Args:
+        tests: globs of the suite's test files.
+        runner_args: the pytest arguments `observe` runs each of its test files with.
+        require_covers: whether `lint` fails each of its test files whose
+            effective inputs select every file, unless a covers line of it
+            gives a reason.
+    """
+
+    tests: tuple[str, ...]
+    runner_args: tuple[str, ...]
+    require_covers: bool
+
+
 @dataclass(frozen=True)
 class Config:
     root: Path
     ledger: Path
-    suites: dict[str, tuple[str, ...]]
+    suites: dict[str, Suite]
     mirrors: tuple[Rule, ...]
     defaults: tuple[Rule, ...]
     global_inputs: tuple[str, ...]
     salt_env: tuple[str, ...]
+    relative_env: tuple[tuple[str, str], ...]
     python_roots: tuple[str, ...]
     base: str | None
     base_proof: str | None
@@ -110,13 +133,28 @@ def _pytest_paths(document: dict) -> tuple[str, ...]:
         raise ConfigError(f"pytest pythonpath cannot be split: {exc}") from exc
 
 
-def _suites(table: dict) -> dict[str, tuple[str, ...]]:
+def _known(table: dict, keys: frozenset[str], where: str) -> None:
+    unknown = sorted(set(table) - keys)
+    if unknown:
+        raise ConfigError(f"{where} has unknown keys: {', '.join(unknown)}")
+
+
+def _flag(table: dict, key: str, where: str) -> bool:
+    value = table.get(key, False)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where} {key} must be true or false")
+    return value
+
+
+def _suites(table: dict) -> dict[str, Suite]:
     suites = {}
     for suite in table.get("suite", []):
         name = suite.get("name")
         if not isinstance(name, str):
             raise ConfigError("[[tool.passledger.suite]] needs a name")
-        suites[name] = _strings(suite, "tests")
+        where = f"[[tool.passledger.suite]] {name!r}"
+        _known(suite, SUITE_KEYS, where)
+        suites[name] = Suite(_strings(suite, "tests"), _strings(suite, "runner-args"), _flag(suite, "require-covers", where))
     return suites
 
 
@@ -190,12 +228,48 @@ def inside(root: Path, path: Path) -> bool:
     return path.resolve().is_relative_to(root.resolve())
 
 
+def _relative(root: Path, text: str) -> str | None:
+    path = Path(os.path.abspath(text))
+    if path.is_relative_to(root):
+        return path.relative_to(root).as_posix()
+    try:
+        real, base = path.resolve(), root.resolve()
+    except (OSError, RuntimeError):
+        return None
+    return real.relative_to(base).as_posix() if real.is_relative_to(base) else None
+
+
+def _pythonpath(root: Path) -> list[tuple[str, str | None]]:
+    value = os.environ.get(PYTHONPATH)
+    return [(entry, _relative(root, entry)) for entry in value.split(os.pathsep)] if value else []
+
+
+def _addopt(root: Path, token: str) -> str:
+    head, equals, tail = ("", "", token) if os.path.isabs(token) else token.partition("=")
+    relative = _relative(root, tail) if os.path.isabs(tail) else None
+    return token if relative is None else head + equals + relative
+
+
+def _addopts(root: Path) -> str:
+    value = os.environ.get(ADDOPTS, "")
+    try:
+        return shlex.join(_addopt(root, token) for token in shlex.split(value))
+    except ValueError:
+        return value
+
+
+def _relative_env(root: Path) -> tuple[tuple[str, str], ...]:
+    entries = (relative or os.path.abspath(entry) for entry, relative in _pythonpath(root))
+    return ((PYTHONPATH, os.pathsep.join(entries)), (ADDOPTS, _addopts(root)))
+
+
 def _python_roots(table: dict, root: Path, pytest_paths: tuple[str, ...]) -> tuple[str, ...]:
     roots = _strings(table, "python-roots")
     if any(Path(entry).is_absolute() or not inside(root, root / entry) for entry in roots):
         raise ConfigError("[tool.passledger] python-roots must be repository-relative directories inside the repository")
     added = (str(entry) for entry in pytest_paths if not Path(str(entry)).is_absolute() and inside(root, root / str(entry)))
-    return tuple(dict.fromkeys([*(roots or (".",)), *added]))  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
+    variable = (relative for _, relative in _pythonpath(root) if relative is not None)
+    return tuple(dict.fromkeys([*(roots or (".",)), *added, *variable]))  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
 
 
 def _baseline(table: dict, root: Path) -> Path | None:
@@ -215,7 +289,11 @@ def load(root: Path) -> Config:
     Returns:
         The `[tool.passledger]` table as a Config; `PASSLEDGER_DB` overrides its ledger path,
         and the `pythonpath` of `[tool.pytest]` and `[tool.pytest.ini_options]` inside the repository joins the
-        Python roots, as pytest puts it on `sys.path`.
+        Python roots, as pytest puts it on `sys.path`, and so does every `PYTHONPATH` entry inside the
+        repository, a relative one read from the working directory; `relative_env` holds `PYTHONPATH`
+        and `PYTEST_ADDOPTS` with every path inside the repository, an entry of the one and an absolute
+        argument of the other, alone or after its first `=`, written relative to the root, and every
+        `PYTHONPATH` entry outside it made absolute.
     """
     try:
         document = _document(root)
@@ -225,6 +303,7 @@ def load(root: Path) -> Config:
 
 
 def _config(root: Path, table: dict, pytest_paths: tuple[str, ...]) -> Config:
+    _known(table, KEYS, "[tool.passledger]")
     return Config(
         root=root,
         ledger=_ledger(table, root),
@@ -233,6 +312,7 @@ def _config(root: Path, table: dict, pytest_paths: tuple[str, ...]) -> Config:
         defaults=_rules(table, "default", "test", "inputs"),
         global_inputs=_strings(table, "global"),
         salt_env=_strings(table, "salt-env"),
+        relative_env=_relative_env(root),
         python_roots=_python_roots(table, root, pytest_paths),
         base=_base(table),
         base_proof=_text(table, "base-proof"),

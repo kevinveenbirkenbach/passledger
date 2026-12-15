@@ -1,0 +1,283 @@
+from __future__ import annotations
+
+import functools
+import importlib.util
+import json
+import os
+import sys
+import threading
+from collections import Counter
+from collections.abc import Callable
+from types import FrameType
+from typing import Any
+
+from passledger.observe.frames import Frames
+from passledger.observe.probes import allowed
+
+ROOT_ENV = "PASSLEDGER_OBSERVE_ROOT"
+REPORT_ENV = "PASSLEDGER_OBSERVE_REPORT"
+STATS = ("stat", "lstat", "access", "readlink")
+FEATURES = ("supports_dir_fd", "supports_fd", "supports_follow_symlinks", "supports_effective_ids")
+LISTINGS = frozenset({"os.listdir", "os.scandir"})
+SQLITE = frozenset({"sqlite3.connect", "sqlite3.connect/handle"})
+PROCESSES = frozenset(
+    {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty", "os.startfile", "pty.spawn"}
+)
+EVENTS = frozenset({"open"}) | LISTINGS | SQLITE | PROCESSES
+IMPORT_FRAMES = ("<frozen importlib", "<frozen zipimport")
+DETAILS = 5
+DETAIL_LENGTH = 300
+
+
+class Recorder:
+    """
+    Args:
+        root: the repository root the test file runs in.
+        report: the JSON file the recording is written to after the session
+            ended and every `pytest_unconfigure` hook ran.
+    """
+
+    def __init__(self, root: str, report: str) -> None:
+        self.frames = Frames(root)
+        self.report = report
+        self.accesses: dict[str, set[str]] = {}
+        self.reasons: dict[str, list[str]] = {}
+        self.ignored: Counter[str] = Counter()
+        self.outcomes: Counter[str] = Counter()
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._original: dict[str, Callable[..., Any]] = {name: getattr(os, name) for name in (*STATS, "open")}
+
+    @classmethod
+    def from_environment(cls) -> Recorder | None:
+        """
+        Returns:
+            A recorder installed for the root and report the environment
+            names, as `observe` passes them to each interpreter it starts, or
+            None when either is missing.
+        """
+        root, report = os.environ.get(ROOT_ENV), os.environ.get(REPORT_ENV)
+        if not root or not report:
+            return None
+        recorder = cls(root, report)
+        recorder.install()
+        return recorder
+
+    def install(self) -> None:
+        for name in STATS:
+            self._replace(name, self._stat_wrapper(name))
+        self._replace("open", self._open_wrapper())
+        sys.addaudithook(self._hook)
+
+    def _replace(self, name: str, wrapper: Callable[..., Any]) -> None:
+        original = self._original[name]
+        for feature in FEATURES:
+            group = getattr(os, feature)
+            if original in group:
+                group.add(wrapper)
+        setattr(os, name, wrapper)
+
+    def flag(self, reason: str, detail: str) -> None:
+        """
+        Args:
+            reason: why the test file cannot be recorded.
+            detail: what showed it; the first few details of a reason are kept.
+        """
+        with self._lock:
+            details = self.reasons.setdefault(reason, [])
+            if len(details) < DETAILS:
+                details.append(detail[:DETAIL_LENGTH])
+
+    def _note(self, absolute: str, kind: str) -> None:
+        relative = self.frames.relative(absolute)
+        if relative is None:
+            relative = self.frames.relative(os.path.normpath(absolute))
+        if relative is not None:
+            with self._lock:
+                self.accesses.setdefault(relative, set()).add(kind)
+
+    def _busy(self) -> bool:
+        return getattr(self._local, "busy", False)
+
+    def _hook(self, event: str, args: tuple) -> None:
+        if (event not in EVENTS and not event.startswith("ctypes.")) or self._busy():
+            return
+        self._local.busy = True
+        try:
+            frame = sys._getframe(1)
+            if self.frames.on_stack(frame):
+                self._event(event, args, frame)
+        except Exception as exc:
+            self.flag("recorder error", f"{event}: {exc!r}")
+        finally:
+            self._local.busy = False
+
+    def _event(self, event: str, args: tuple, frame: FrameType) -> None:
+        if event == "open":
+            self._open(args)
+        elif event in LISTINGS:
+            self._listing(args, frame)
+        elif event in SQLITE:
+            self.flag("sqlite", f"{event} at {self.frames.location(frame)}")
+        else:
+            self._probe("process" if event in PROCESSES else "ctypes", event, args, frame)
+
+    def _probe(self, reason: str, event: str, args: tuple, frame: FrameType) -> None:
+        label = allowed(self.frames, event, args, frame)
+        if label is not None:
+            with self._lock:
+                self.ignored[label] += 1
+            return
+        shown = os.fsdecode(os.fspath(args[0])) if args and isinstance(args[0], (str, bytes, os.PathLike)) else ""
+        self.flag(reason, f"{event} {shown} at {self.frames.location(frame)}")
+
+    def _open(self, args: tuple) -> None:
+        path, mode, flags = (*args, None, None, None)[:3]
+        if isinstance(path, int):
+            return
+        absolute = self._absolute(path, getattr(self._local, "dir_fd", None))
+        reads = _reads(mode, flags)
+        if absolute is not None and reads and absolute.endswith(".pyc"):
+            self._pyc(absolute)
+        elif absolute is not None:
+            self._note(absolute, "read" if reads else "write")
+
+    def _listing(self, args: tuple, frame: FrameType) -> None:
+        if frame.f_code.co_filename.startswith(IMPORT_FRAMES):
+            return
+        path = args[0] if args else None
+        absolute = self._descriptor(path) if isinstance(path, int) else self._absolute("." if path is None else path, None)
+        if absolute is not None:
+            self._note(absolute, "list")
+
+    def _absolute(self, path: Any, dir_fd: int | None) -> str | None:
+        try:
+            text = os.fsdecode(os.fspath(path))
+        except TypeError:
+            self.flag("unresolvable", f"{path!r}")
+            return None
+        if os.path.isabs(text):
+            return _collapsed(text)
+        try:
+            base = os.getcwd() if dir_fd is None else self._original["readlink"](f"/proc/self/fd/{dir_fd}")
+        except OSError as exc:
+            self.flag("unresolvable", f"{text!r}: {exc}")
+            return None
+        return _collapsed(os.path.join(base, text))
+
+    def _descriptor(self, descriptor: int) -> str | None:
+        try:
+            return os.path.normpath(self._original["readlink"](f"/proc/self/fd/{descriptor}"))
+        except OSError as exc:
+            self.flag("unresolvable", f"descriptor {descriptor}: {exc}")
+            return None
+
+    def _pyc(self, absolute: str) -> None:
+        try:
+            source = importlib.util.source_from_cache(absolute)
+        except (ValueError, NotImplementedError):
+            source = None
+        if self._outside(absolute if source is None else source):
+            return
+        if source is not None and self._exists(source):
+            self._note(source, "read")
+        else:
+            self.flag("pyc without source", absolute)
+
+    def _outside(self, path: str) -> bool:
+        return all(self.frames.relative(form(path)) is None for form in (os.path.normpath, os.path.realpath))
+
+    def _exists(self, path: str) -> bool:
+        try:
+            self._original["stat"](path)
+        except OSError:
+            return False
+        return True
+
+    def _stat_wrapper(self, name: str) -> Callable[..., Any]:
+        original = self._original[name]
+
+        def wrapper(path: Any, *args: Any, **kwargs: Any) -> Any:
+            if not self._busy() and not isinstance(path, int):
+                self._stat(path, kwargs.get("dir_fd"), sys._getframe(1))
+            return original(path, *args, **kwargs)
+
+        return functools.update_wrapper(wrapper, original)
+
+    def _stat(self, path: Any, dir_fd: int | None, frame: FrameType) -> None:
+        self._local.busy = True
+        try:
+            absolute = self._absolute(path, dir_fd) if self.frames.on_stack(frame) else None
+            if absolute is not None:
+                self._note(absolute, "stat")
+        except Exception as exc:
+            self.flag("recorder error", f"stat: {exc!r}")
+        finally:
+            self._local.busy = False
+
+    def _open_wrapper(self) -> Callable[..., Any]:
+        original = self._original["open"]
+
+        def wrapper(path: Any, flags: int, *args: Any, **kwargs: Any) -> Any:
+            self._local.dir_fd = kwargs.get("dir_fd")
+            try:
+                return original(path, flags, *args, **kwargs)
+            finally:
+                self._local.dir_fd = None
+
+        return functools.update_wrapper(wrapper, original)
+
+    def collected(self, report: Any) -> None:
+        """
+        Args:
+            report: a collection report of pytest.
+        """
+        if report.failed:
+            self.flag("failed", f"collecting {report.nodeid}")
+        elif report.skipped:
+            self.flag("skipped", f"collecting {report.nodeid}")
+
+    def reported(self, report: Any) -> None:
+        """
+        Args:
+            report: a test report of pytest, of its setup, call or teardown.
+        """
+        self.outcomes[f"{report.when} {report.outcome}"] += 1
+        if report.skipped:
+            self.flag("xfailed" if hasattr(report, "wasxfail") else "skipped", report.nodeid)
+        elif report.failed:
+            self.flag("failed", f"{report.when} {report.nodeid}")
+
+    def finish(self, collected: int, exitstatus: int) -> None:
+        """
+        Args:
+            collected: how many cases the session collected.
+            exitstatus: the session's exit status.
+        """
+        self._local.busy = True
+        if "lxml" in sys.modules:
+            self.flag("lxml", "lxml was loaded, whose reads no audit event shows")
+        payload = {
+            "accesses": {path: sorted(kinds) for path, kinds in sorted(self.accesses.items())},
+            "reasons": self.reasons,
+            "ignored": dict(self.ignored),
+            "outcomes": dict(self.outcomes),
+            "collected": collected,
+            "exitstatus": exitstatus,
+        }
+        with open(self.report, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+
+
+def _collapsed(path: str) -> str:
+    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
+def _reads(mode: Any, flags: Any) -> bool:
+    if isinstance(mode, str):
+        return "r" in mode or ("a" in mode and "+" in mode)
+    if not isinstance(flags, int):
+        return True
+    if flags & os.O_ACCMODE == os.O_WRONLY or flags & os.O_TRUNC:
+        return False
+    return not (flags & os.O_CREAT and flags & os.O_EXCL)

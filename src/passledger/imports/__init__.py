@@ -1,34 +1,24 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import os
 from pathlib import Path, PurePosixPath
 
 from passledger.gitfs import Tree
+from passledger.imports.facts import Facts
 
 BINARY_SUFFIXES = {".so", ".pyd", ".pyc"}
 HOOK_SOURCES = (".pyx", ".pyw", ".ipynb", ".hy", ".c", ".cpp")
-IMPORT_PATH_NAMES = (
-    "sys.path",
-    "meta_path",
-    "path_hooks",
-    "path_importer_cache",
-    "addsitedir",
-    "syspath_prepend",
-    "syspathinsert",
-)
-PACKAGE_PATH = "__path__"
-PACKAGE_PATH_READERS = {"iter_modules"}
-BINDING_NODES = (ast.Name, ast.arg, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal)
-PATH_MODULES = {"sys", "site"}
-PATH_ATTRIBUTES = {"path", "__dict__"}
 
 
 class ImportGraph:
     """
     Args:
         root: the repository root on disk, to read Python files.
-        tree: the files and symbolic links imports resolve against.
+        tree: the files and symbolic links imports resolve against; the
+            graph reads it and the disk once per question it answers and
+            keeps every answer, so one graph serves one run.
         python_roots: directories absolute imports resolve from.
     """
 
@@ -41,10 +31,17 @@ class ImportGraph:
         self.stored_conftests = {path for path in tree.blobs if PurePosixPath(path).name == "conftest.py"}
         self.stored_compiled = {path for path in tree.blobs if PurePosixPath(path).suffix in BINARY_SUFFIXES}
         self._session_bases: list[PurePosixPath] | None = None
-        self._parsed: dict[str, tuple[ast.Module | None, bytes]] = {}
+        self._parsed: dict[str, Facts | None] = {}
         self._binaries: dict[tuple[str, str], list[str]] = {}
         self._sources: set[str] = set()
+        self._generated: set[str] = set()
+        self.disk_sources: dict[str, str] = {}
         self._disk: dict[str, tuple[dict[str, list[str]], set[str]]] = {}
+        self._module_memo: dict[tuple[PurePosixPath, tuple[str, ...]], frozenset[str]] = {}
+        self._resolve_memo: dict[tuple[tuple[PurePosixPath, ...], str | None, tuple[str, ...]], frozenset[str]] = {}
+        self._sys_path_memo: dict[str, tuple[PurePosixPath, ...]] = {}
+        self._binary_memo: dict[tuple[PurePosixPath, str], frozenset[str]] = {}
+        self._on_disk_memo: dict[tuple[PurePosixPath, str], frozenset[str]] = {}
         for path in tree.blobs:
             if PurePosixPath(path).suffix in BINARY_SUFFIXES:
                 directory, _, name = path.rpartition("/")
@@ -57,7 +54,9 @@ class ImportGraph:
             ]
         return self._session_bases
 
-    def _module_files(self, base: PurePosixPath, parts: list[str]) -> set[str]:
+    def _module_files(self, base: PurePosixPath, parts: list[str]) -> frozenset[str]:
+        if (key := (base, tuple(parts))) in self._module_memo:
+            return self._module_memo[key]
         found = set()
         for depth in range(1, len(parts) + 1):
             stem = base.joinpath(*parts[:depth])
@@ -71,22 +70,26 @@ class ImportGraph:
                     found |= self._submodule(real)
             found |= loaded or self._foreign(stem)
             found |= self._built(stem)
-        return found
+        self._module_memo[key] = frozenset(found)
+        return self._module_memo[key]
 
-    def _built(self, stem: PurePosixPath) -> set[str]:
+    def _built(self, stem: PurePosixPath) -> frozenset[str]:
         return self._on_disk(stem.parent, stem.name) | self._on_disk(stem, "__init__")
 
-    def _on_disk(self, directory: PurePosixPath, name: str) -> set[str]:
+    def _on_disk(self, directory: PurePosixPath, name: str) -> frozenset[str]:
+        if (key := (directory, name)) in self._on_disk_memo:
+            return self._on_disk_memo[key]
         real = self._disk_directory(directory)
-        if real is None:
-            return set()
-        modules, _ = self._listing(real)
-        built = {
-            (directory / entry).as_posix()
-            for entry in modules.get(name, [])
-            if PurePosixPath(real, entry).as_posix() not in self.tree.blobs
-        }
-        self._sources |= built
+        built: frozenset[str] = frozenset()
+        if real is not None:
+            modules, _ = self._listing(real)
+            built = frozenset(
+                (directory / entry).as_posix()
+                for entry in modules.get(name, [])
+                if PurePosixPath(real, entry).as_posix() not in self.tree.blobs
+            )
+            self._generated |= {path for path in built if path.endswith(".py")}
+        self._on_disk_memo[key] = built
         return built
 
     def _disk_directory(self, directory: PurePosixPath) -> str | None:
@@ -104,10 +107,14 @@ class ImportGraph:
             except OSError:
                 entries = []
             for entry in entries:
+                try:
+                    is_dir, is_file = entry.is_dir(), entry.is_file()
+                except OSError:
+                    continue
                 name = entry.name.split(".")[0]
-                if entry.is_dir() and entry.name.isidentifier():
+                if is_dir and entry.name.isidentifier():
                     packages.add(entry.name)
-                elif entry.is_file() and _loadable(entry.name, name):
+                elif is_file and _loadable(entry.name, name):
                     modules.setdefault(name, []).append(entry.name)
             self._disk[real] = (modules, packages)
         return self._disk[real]
@@ -122,23 +129,26 @@ class ImportGraph:
         return {parent.as_posix() for parent in parents if parent.as_posix() in self.tree.blobs}
 
     def _compiled(self, stem: PurePosixPath) -> set[str]:
-        return self._binary(stem.parent, stem.name) | self._binary(stem, "__init__")
+        return set().union(self._binary(stem.parent, stem.name), self._binary(stem, "__init__"))
 
-    def _binary(self, directory: PurePosixPath, name: str) -> set[str]:
+    def _binary(self, directory: PurePosixPath, name: str) -> frozenset[str]:
+        if (key := (directory, name)) in self._binary_memo:
+            return self._binary_memo[key]
         found: set[str] = set()
         for place in (directory, directory / "__pycache__"):
             real, passed = self.tree.resolve(place.as_posix())
             binaries = self._binaries.get((_fold(real), name), []) if real is not None else []
             if binaries:
                 found.update(binaries, passed)
-        return found
+        self._binary_memo[key] = frozenset(found)
+        return self._binary_memo[key]
 
     def _loads(self, path: str) -> bool:
         real, passed = self.tree.resolve(path)
         return real in self.tree.blobs or bool(passed)
 
     def _submodules(self, package: PurePosixPath) -> set[str]:
-        if not self._loads(f"{package}/__init__.py") and not self._binary(package, "__init__"):
+        if not self._loads(f"{package}/__init__.py") and not self._binary(package, "__init__") and not self._on_disk(package, "__init__"):
             return set()
         names = {PurePosixPath(relative).parts[0] for relative in self.tree.beneath(package.as_posix())}
         real = self._disk_directory(package)
@@ -170,27 +180,31 @@ class ImportGraph:
         candidates = ((parent / "conftest.py").as_posix() for parent in PurePosixPath(path).parents)
         return {conftest for conftest in candidates if self._loads(conftest)}
 
-    def _sys_path(self, path: str) -> list[PurePosixPath]:
-        return list(
-            dict.fromkeys(
-                [
-                    *(PurePosixPath(root) for root in self.python_roots),
-                    *self._basedirs(path),
-                    *(base for conftest in self.conftests(path) for base in self._basedirs(conftest)),
-                    *self._session(),
-                ]
+    def _sys_path(self, path: str) -> tuple[PurePosixPath, ...]:
+        if path not in self._sys_path_memo:
+            self._sys_path_memo[path] = tuple(
+                dict.fromkeys(
+                    [
+                        *(PurePosixPath(root) for root in self.python_roots),
+                        *self._basedirs(path),
+                        *(base for conftest in self.conftests(path) for base in self._basedirs(conftest)),
+                        *self._session(),
+                    ]
+                )
             )
-        )
+        return self._sys_path_memo[path]
 
-    def _bases(self, path: str, extra: tuple[PurePosixPath, ...], level: int) -> list[PurePosixPath]:
+    def _bases(self, path: str, extra: tuple[PurePosixPath, ...], level: int) -> tuple[PurePosixPath, ...]:
         if not level:
-            return list(dict.fromkeys([*self._sys_path(path), *extra]))
+            return tuple(dict.fromkeys([*self._sys_path(path), *extra]))
         base = PurePosixPath(path).parent
         for _ in range(level - 1):
             base = base.parent
-        return [base]
+        return (base,)
 
-    def _resolve(self, bases: list[PurePosixPath], module: str | None, names: list[str]) -> set[str]:
+    def _resolve(self, bases: tuple[PurePosixPath, ...], module: str | None, names: tuple[str, ...]) -> frozenset[str]:
+        if (key := (bases, module, names)) in self._resolve_memo:
+            return self._resolve_memo[key]
         parts = module.split(".") if module else []
         found = set()
         for base in bases:
@@ -200,7 +214,8 @@ class ImportGraph:
                     found |= self._submodules(base.joinpath(*parts))
                 else:
                     found |= self._module_files(base, [*parts, name])
-        return found
+        self._resolve_memo[key] = frozenset(found)
+        return self._resolve_memo[key]
 
     def direct(self, path: str, extra: tuple[PurePosixPath, ...]) -> set[str]:
         """
@@ -226,8 +241,12 @@ class ImportGraph:
             `__init__` on the way or of the file itself, and every such
             module of a star-imported package, that is on disk but no tree
             file, such as an ignored extension module built in place or a
-            generated source, counts and is unparsed, whatever else of its
-            name the tree holds;
+            generated source, counts, whatever else of its name the tree
+            holds: a binary is unparsed, while a `.py` is parsed from disk,
+            the SHA-256 of the bytes it was parsed from going into
+            `disk_sources`, and is unparsed when it cannot be read; an
+            entry on disk that cannot be stat'ed, such as a looping link,
+            counts as absent;
             an absolute import resolves from every
             Python root and, as pytest's default import mode and a script run
             put them on `sys.path`, from the nearest enclosing directory
@@ -246,14 +265,18 @@ class ImportGraph:
             anywhere else in it too, or that names `__getattr__` other than
             as a method a class body defines, or that may change where
             Python imports from, naming `sys.path`, `meta_path`,
-            `path_hooks`, `path_importer_cache`, `addsitedir` or pytest's
+            `path_hooks`, `path_importer_cache`,
+            `submodule_search_locations`, `addsitedir`, `addpackage`,
+            `addsitepackages`, `addusersitepackages` or pytest's
             `syspath_prepend` or `syspathinsert` in an attribute, an import,
             a keyword or a string constant but not as the name of a
             variable, argument, function or class, using a package's
             `__path__` other than by iterating it or passing it to
             `pkgutil.iter_modules`, naming `__path__` as a function, class,
-            argument or global included, reaching `path` or
-            `__dict__` of `sys` or `site`, passing either to any call,
+            argument or global included, reaching `path`, `__dict__`,
+            `__getattribute__`, `main` or `venv` of `sys` or `site`, through
+            a class pattern of a `match` statement on either too, passing
+            either to any call,
             importing from either or importing either from another module
             or under another name, is added to `unparsed`, and so
             is a repository file it cannot read, such as the submodule an
@@ -272,41 +295,35 @@ class ImportGraph:
 
     def _scan(self, path: str, extra: tuple[PurePosixPath, ...]) -> set[str]:
         self._basedirs(path)
-        tree, source = self._parse(path)
-        if tree is None:
+        facts = self._parse(path)
+        if facts is None:
             return set()
-        deps = set().union(*(self._node(path, extra, node) for node in ast.walk(tree)))
-        plugins = _plugins(tree, source)
-        if plugins is None or _changes_import_path(tree):
+        if facts.opaque:
             self.unparsed.add(path)
-        deps |= set().union(*(self._resolve(self._bases(path, extra, 0), name, []) for name in plugins or []))
+        deps = set().union(*(self._resolve(self._bases(path, extra, level), module, names) for level, module, names in facts.imports))
         deps.discard(path)
         return deps
 
-    def _parse(self, path: str) -> tuple[ast.Module | None, bytes]:
+    def _parse(self, path: str) -> Facts | None:
         if path not in self._parsed:
-            self._parsed[path] = self._read(path)
+            tree, source = self._read(path)
+            self._parsed[path] = None if tree is None else Facts.of(tree, source)
         return self._parsed[path]
 
     def _read(self, path: str) -> tuple[ast.Module | None, bytes]:
         try:
             source = (self.root / path).read_bytes()
         except OSError:
-            if self.tree.is_file(path):
+            if self.tree.is_file(path) or path in self._generated:
                 self.unparsed.add(path)
             return None, b""
+        if path in self._generated:
+            self.disk_sources[path] = hashlib.sha256(source).hexdigest()
         try:
             return ast.parse(source), source
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             self.unparsed.add(path)
             return None, source
-
-    def _node(self, path: str, extra: tuple[PurePosixPath, ...], node: ast.AST) -> set[str]:
-        if isinstance(node, ast.Import):
-            return set().union(*(self._resolve(self._bases(path, extra, 0), alias.name, []) for alias in node.names))
-        if isinstance(node, ast.ImportFrom):
-            return self._resolve(self._bases(path, extra, node.level), node.module, [alias.name for alias in node.names])
-        return set()
 
     def _packages(self, path: str) -> set[str]:
         parents = PurePosixPath(path).parents
@@ -330,9 +347,9 @@ class ImportGraph:
             An absolute import in any of them resolves from the `sys.path`
             entries of the test as well, since the test run put them there.
         """
-        extra = tuple(self._sys_path(test))
+        extra = self._sys_path(test)
         stem = PurePosixPath(path).with_suffix("")
-        seen = self._binary(stem.parent, stem.name) | self._on_disk(stem.parent, stem.name)
+        seen = set().union(self._binary(stem.parent, stem.name), self._on_disk(stem.parent, stem.name))
         stack = [path, *seen]
         while stack:
             current = stack.pop()
@@ -344,130 +361,9 @@ class ImportGraph:
         return seen
 
 
-def _changes_import_path(tree: ast.Module) -> bool:
-    if any(name in text for node in ast.walk(tree) for text in _named(node) for name in IMPORT_PATH_NAMES):
-        return True
-    if _uses_package_path(tree):
-        return True
-    return any(_reaches_path_module(node) for node in ast.walk(tree))
-
-
-def _named(node: ast.AST) -> list[str]:
-    return [] if isinstance(node, BINDING_NODES) else _strings(node)
-
-
-def _uses_package_path(tree: ast.Module) -> bool:
-    reads = _package_path_reads(tree)
-    for node in ast.walk(tree):
-        if _is_package_path(node):
-            if id(node) not in reads:
-                return True
-        elif any(PACKAGE_PATH in text for text in _strings(node)):
-            return True
-    return False
-
-
-def _is_package_path(node: ast.AST) -> bool:
-    return (isinstance(node, ast.Name) and node.id == PACKAGE_PATH) or (isinstance(node, ast.Attribute) and node.attr == PACKAGE_PATH)
-
-
-def _package_path_reads(tree: ast.Module) -> set[int]:
-    reads: set[int] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
-            reads.add(id(node.iter))
-        elif isinstance(node, ast.Call) and _reads_package_path(node.func):
-            reads.update(id(arg) for arg in (*node.args, *(keyword.value for keyword in node.keywords)))
-    return reads
-
-
-def _reads_package_path(func: ast.expr) -> bool:
-    return isinstance(func, ast.Attribute) and func.attr in PACKAGE_PATH_READERS and isinstance(func.value, ast.Name) and func.value.id == "pkgutil"
-
-
-def _reaches_path_module(node: ast.AST) -> bool:
-    if isinstance(node, (ast.Import, ast.ImportFrom)):
-        return _imports_path_module(node)
-    if isinstance(node, ast.Attribute):
-        return node.attr in PATH_ATTRIBUTES and _is_path_module(node.value)
-    return _passes_path_module(node)
-
-
-def _imports_path_module(node: ast.Import | ast.ImportFrom) -> bool:
-    if isinstance(node, ast.ImportFrom):
-        return node.module in PATH_MODULES or any(alias.name in PATH_MODULES for alias in node.names)
-    return any(alias.name in PATH_MODULES and alias.asname for alias in node.names)
-
-
-def _passes_path_module(node: ast.AST) -> bool:
-    if not isinstance(node, ast.Call):
-        return False
-    return any(_is_path_module(arg) for arg in (*node.args, *(keyword.value for keyword in node.keywords)))
-
-
-def _is_path_module(node: ast.AST) -> bool:
-    return (isinstance(node, ast.Name) and node.id in PATH_MODULES) or (isinstance(node, ast.Attribute) and node.attr in PATH_MODULES)
-
-
 def _fold(directory: str) -> str:
     return "" if directory == "__pycache__" else directory.removesuffix("/__pycache__")
 
 
 def _loadable(entry: str, name: str) -> bool:
     return entry in (f"{name}.py", f"{name}.pyc") or (entry.startswith(f"{name}.") and entry.endswith((".so", ".pyd")))
-
-
-def _assigns_plugins(node: ast.AST) -> bool:
-    targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
-    return any(isinstance(target, ast.Name) and target.id == "pytest_plugins" for target in targets)
-
-
-def _specs(value: ast.expr | None) -> list[str] | None:
-    try:
-        literal = ast.literal_eval(value)
-    except (ValueError, TypeError, SyntaxError, RecursionError, MemoryError):
-        return None
-    specs = [literal] if isinstance(literal, str) else literal
-    if isinstance(specs, (list, tuple)) and all(isinstance(spec, str) for spec in specs):
-        return list(specs)
-    return None
-
-
-def _plugin_names(value: ast.expr | None) -> list[str] | None:
-    specs = _specs(value)
-    if specs is None:
-        return None
-    return [name.strip() for spec in specs for name in spec.split(",") if name.strip()]
-
-
-def _strings(node: ast.AST) -> list[str]:
-    values = (value for _, field in ast.iter_fields(node) for value in (field if isinstance(field, list) else [field]))
-    return [value for value in values if isinstance(value, str)]
-
-
-def _mentions(tree: ast.Module, name: str) -> int:
-    return sum(name in text for node in ast.walk(tree) for text in _strings(node))
-
-
-def _methods(tree: ast.Module, name: str) -> int:
-    classes = (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef))
-    functions = (item for cls in classes for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)))
-    return sum(function.name == name for function in functions)
-
-
-def _defines_getattr(tree: ast.Module) -> bool:
-    return _mentions(tree, "__getattr__") > _methods(tree, "__getattr__")
-
-
-def _plain_assigns(tree: ast.Module, source: bytes) -> list[ast.Assign | ast.AnnAssign] | None:
-    assigns = [node for node in ast.walk(tree) if _assigns_plugins(node)]
-    counts = {source.count(b"pytest_plugins"), _mentions(tree, "pytest_plugins")}
-    return assigns if counts == {len(assigns)} and not _defines_getattr(tree) else None
-
-
-def _plugins(tree: ast.Module, source: bytes) -> list[str] | None:
-    assigns = _plain_assigns(tree, source)
-    names = [_plugin_names(node.value) for node in assigns or []]
-    if assigns is None or None in names:
-        return None
-    return [name for found in names for name in found]

@@ -3,7 +3,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from passledger.junit import results
+from passledger.ledger.junit import results
 
 REPORT = """<testsuites>
   <testsuite name="pytest">

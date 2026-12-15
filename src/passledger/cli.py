@@ -14,10 +14,12 @@ from xml.etree.ElementTree import ParseError
 from passledger import __version__
 from passledger.config import Config, ConfigError, load
 from passledger.fingerprint import ALWAYS
-from passledger.gitfs import toplevel, worktree_blobs
-from passledger.junit import results
+from passledger.gitfs import toplevel
 from passledger.ledger import Ledger
-from passledger.lint import covers_findings, mirror_findings
+from passledger.ledger.junit import results
+from passledger.lint import findings
+from passledger.observe.session import lines, observe, proposed, summary
+from passledger.observe.write import write
 from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -128,11 +130,22 @@ def _record(config: Config, args: argparse.Namespace) -> int:
 
 
 def _lint(config: Config, _args: argparse.Namespace) -> int:
-    files = set(worktree_blobs(config.root))
-    findings = mirror_findings(config, files) + covers_findings(config, files)
-    for finding in findings:
+    found = findings(config)
+    for finding in found:
         print(_shown(finding))
-    return 1 if findings else 0
+    return 1 if found else 0
+
+
+def _observe(config: Config, args: argparse.Namespace) -> int:
+    scope = [_scope(config.root, args.directory, value) for value in args.paths]
+    observation = observe(config, args.suite, scope, args.check)
+    found = lines(observation, args.check)
+    for line in found:
+        print(_shown(line))
+    for result in proposed(observation) if args.write else []:
+        write(config.root / result.test, result.values)
+    print(_shown(summary(observation, args.suite, args.check)), file=sys.stderr)
+    return 1 if args.check and found else 0
 
 
 def _prune(config: Config, args: argparse.Namespace) -> int:
@@ -175,6 +188,14 @@ def parser() -> argparse.ArgumentParser:
 
     lint = commands.add_parser("lint", help="fail untested sources and covers: values matching nothing")
     lint.set_defaults(handler=_lint)
+
+    observing = commands.add_parser("observe", help="record what each test file reads and propose covers: lines")
+    observing.add_argument("--suite", required=True)
+    mode = observing.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="write the proposed covers: lines into the test files")
+    mode.add_argument("--check", action="store_true", help="fail when a test file reads outside its declared inputs")
+    observing.add_argument("paths", nargs="*", help="limit the suite to these files or directories")
+    observing.set_defaults(handler=_observe)
 
     prune = commands.add_parser("prune", help="delete pass rows older than an age")
     prune.add_argument("--older-than", required=True, type=_age)

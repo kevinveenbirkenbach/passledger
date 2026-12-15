@@ -2,8 +2,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from passledger.gitfs import Tree
+from passledger.config import load
+from passledger.fingerprint import Inputs
+from passledger.gitfs import (
+    Tree,
+    commit_blobs,
+    commit_links,
+    worktree_blobs,
+    worktree_links,
+)
 from passledger.imports import ImportGraph
+from passledger.plan import candidates
+from tests.repo import CONFIG, Repo
 
 FILES = {
     "pkg/__init__.py": "",
@@ -116,6 +126,54 @@ LINKS = {
     "native/viaplug": "../vendored",
     "linkedcache/__pycache__": "../pyc/linkedcache",
 }
+SHARED = {
+    ".gitignore": ".ledger/\nbuild/\ngenerated.py\n",
+    "conftest.py": 'pytest_plugins = ["tests.plugins.fixtures"]\n',
+    "tests/__init__.py": "",
+    "tests/conftest.py": "from src.util import *\n",
+    "tests/plugins/__init__.py": "",
+    "tests/plugins/fixtures.py": "import src.util.helper\n",
+    "tests/test_calc.py": "from src.calc import add\nimport src.legacy\n",
+    "tests/test_native.py": "import src.fast\nfrom src import cached\nimport src.generated\n",
+    "tests/test_pathed.py": "import sys\nsys.path.insert(0, 'src')\nimport calc\n",
+    "tests/test_broken.py": "def broken(:\n",
+    "tests/unit/test_deep.py": "from ..test_calc import add\nimport missing\nimport linked\nimport lib.helper\n",
+    "tests/alpha/test_a.py": "import helper\nimport shared\n",
+    "tests/alpha/helper.py": "import os\n",
+    "tests/beta/test_b.py": "import helper\nimport shared\n",
+    "tests/beta/helper.py": "import src.calc\n",
+    "shared.py": "import helper\n",
+    "src/calc.py": "import src.util.helper\n",
+    "src/legacy.py": "",
+    "src/cached.py": "",
+    "src/generated.py": "",
+    "src/util/__init__.py": '__all__ = ["helper"]\n',
+    "src/util/helper.py": "VALUE = 1\n",
+    "src/util/extra.py": "",
+    "src/fast.cpython-312-x86_64-linux-gnu.so": "\x7fELF\x00",
+    "src/__pycache__/cached.cpython-312.pyc": "\x00pyc",
+}
+SHARED_LINKS = {"tests/unit/lib": "../../src/util", "tests/unit/linked.py": "../../src/util/extra.py", "tests/unit/missing.py": "nowhere.py"}
+QUERIES = (
+    lambda inputs, test: inputs.graph.direct(test, ()),
+    lambda inputs, test: inputs.graph.closure(test, test),
+    lambda inputs, test: inputs.of(test),
+)
+
+
+def _cold(config, side, tests):
+    answers, unparsed = [], set()
+    for test in tests:
+        for query in QUERIES:
+            inputs = Inputs(config, Tree(*side))
+            answers.append(query(inputs, test))
+            unparsed |= inputs.graph.unparsed
+    return answers, unparsed
+
+
+def _warm(config, side, tests):
+    inputs = Inputs(config, Tree(*side))
+    return [query(inputs, test) for test in tests for query in QUERIES], inputs.graph.unparsed
 
 
 class ImportGraphTest(unittest.TestCase):
@@ -316,19 +374,12 @@ class ImportGraphTest(unittest.TestCase):
             self.assertNotIn(other, closure)
         self.assertIn("hooks/hooked.pyx", self.graph.unparsed)
 
-    def test_module_file_on_disk_but_no_tree_file_counts_and_is_unparsed(self):
+    def test_module_file_on_disk_but_no_tree_file_counts_and_only_a_binary_is_unparsed(self):
         tag = ".cpython-399-other.so"
-        built = [
-            "hooks/plain" + tag,
-            "hooks/generated.py",
-            "hooks/uses" + tag,
-            "star/gen_only.py",
-            "star/inner/__init__" + tag,
-            "pkg/sub/__init__.pyd",
-            "star/gen_pkg/__init__.py",
-        ]
+        binaries = ["hooks/plain" + tag, "hooks/uses" + tag, "star/inner/__init__" + tag, "pkg/sub/__init__.pyd"]
+        generated = ["hooks/generated.py", "star/gen_only.py", "star/gen_pkg/__init__.py"]
         others = ["hooks/plain.json", "hooks/plainer.py", "star/notes.txt"]
-        for path in built + others:
+        for path in binaries + generated + others:
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_bytes(b"")
         (self.root / "hooks/uses.py").write_text("import plain\nimport generated\nfrom star import *\n", encoding="utf-8")
@@ -338,12 +389,15 @@ class ImportGraphTest(unittest.TestCase):
                 graph = ImportGraph(self.root, Tree(files, LINKS, self.root, disk), (".",))
                 closure = graph.closure("hooks/uses.py", "hooks/uses.py") | graph.closure("pkg/sub/c.py", "pkg/sub/c.py")
                 self.assertIn("hooks/plain.py", closure)
-                for path in built:
+                for path in binaries + generated:
                     self.assertEqual(path in closure, disk, path)
+                for path in binaries:
                     self.assertEqual(path in graph.unparsed, disk, path)
+                self.assertEqual(set(graph.disk_sources), set(generated) if disk else set())
+                for path in generated + others:
+                    self.assertNotIn(path, graph.unparsed)
                 for path in others:
                     self.assertNotIn(path, closure)
-                    self.assertNotIn(path, graph.unparsed)
 
     def test_root_package_leaves_every_file_unparsed(self):
         files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")
@@ -362,3 +416,25 @@ class ImportGraphTest(unittest.TestCase):
             self.graph.closure("app/tests/test_a.py", "app/tests/test_a.py"),
             {"app/__init__.py", "app/mod.py", "app/tests/__init__.py"},
         )
+
+
+class SharedGraphTest(unittest.TestCase):
+    def test_one_graph_queried_in_sequence_answers_as_a_fresh_graph_per_query(self):
+        for rooted in ({}, {"__init__.py": ""}):
+            repo = Repo({**SHARED, **rooted}, CONFIG)
+            self.addCleanup(repo.close)
+            for link, target in SHARED_LINKS.items():
+                (repo.root / link).symlink_to(target)
+            base = repo.commit("links")
+            repo.write({"tests/test_new.py": "import src.util.extra\n", "src/calc.py": "import src.util.extra\n"})
+            (repo.root / "src/legacy.py").unlink()
+            config = load(repo.root)
+            worktree = worktree_blobs(repo.root)
+            tests = [test for test in candidates(config, "unit", set(worktree), []) if test.endswith(".py")]
+            sides = {
+                "worktree": (worktree, worktree_links(repo.root, worktree), repo.root, True),
+                "base": (commit_blobs(repo.root, base), commit_links(repo.root, base), repo.root, False),
+            }
+            for name, side in sides.items():
+                with self.subTest(rooted=bool(rooted), side=name):
+                    self.assertEqual(_cold(config, side, tests), _warm(config, side, tests))

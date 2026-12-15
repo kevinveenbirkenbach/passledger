@@ -124,6 +124,17 @@ class SelectRecordTest(unittest.TestCase):
         self.repo.write({"src/util/helper.py": "VALUE = 3\n"})
         self.assertEqual(self.repo.select(), ["tests/test_calc.py", "tests/test_dirlink.py"])
 
+    def test_a_covered_directory_replaced_by_a_link_selects_its_test_when_the_target_changes(self):
+        self.repo.write({"other/a.yml": "a: 1\n", "tests/test_tree.py": "# covers: data/**\n"})
+        self.repo.commit("tree")
+        (self.repo.root / "data/a.yml").unlink()
+        (self.repo.root / "data").rmdir()
+        (self.repo.root / "data").symlink_to("other")
+        self.repo.commit("data becomes a link")
+        self.pass_all()
+        self.repo.write({"other/a.yml": "a: 2\n"})
+        self.assertIn("tests/test_tree.py", self.repo.select())
+
     def test_import_through_nested_directory_symlinks_selects_its_test_when_the_target_changes(self):
         self.repo.write({"d/mod.py": "VALUE = 1\n", "tests/test_nested.py": "from a.c.mod import VALUE\n"})
         (self.repo.root / "b").mkdir()

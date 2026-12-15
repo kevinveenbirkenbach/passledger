@@ -64,6 +64,31 @@ def ignored(root: Path, path: str) -> bool:
     return True
 
 
+def ignored_paths(root: Path, paths: set[str]) -> set[str]:
+    """
+    Args:
+        root: the repository root.
+        paths: repository-relative paths.
+
+    Returns:
+        Those git ignores, asked in one call; a tracked path never counts as
+        ignored, and a path is never read as a pathspec. When git refuses the
+        call, for example for a path inside a submodule or beyond a symbolic
+        link, each path is asked alone and a refused one counts as not ignored.
+    """
+    if not paths:
+        return set()
+    listed = "".join(f"./{path}\0" for path in sorted(paths))
+    done = subprocess.run(
+        ["git", "check-ignore", "--stdin", "-z"], cwd=root, input=os.fsencode(listed), capture_output=True, env=environment(root)
+    )
+    if done.returncode <= 1:
+        return {path.removeprefix("./") for path in _z(os.fsdecode(done.stdout))}
+    if len(paths) == 1:
+        return set()
+    return set().union(*(ignored_paths(root, {path}) for path in paths))
+
+
 def toplevel(start: Path) -> Path:
     return Path(_git(start, "rev-parse", "--show-toplevel").strip())
 
@@ -234,6 +259,7 @@ class Tree:
     disk: bool
     _dirs: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     _real: PurePosixPath = field(default_factory=PurePosixPath, init=False, repr=False)
+    _resolved: dict[str, tuple[str | None, tuple[str, ...]]] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self._real = PurePosixPath(os.path.realpath(self.root))
@@ -259,8 +285,14 @@ class Tree:
             outside the repository, passes more than 40 links, outside ones
             included, or meets a `..` after a component that is no directory,
             neither in the tree nor, for a tree on disk, on disk, as the
-            kernel stops there.
+            kernel stops there. Each path resolves once per Tree, so the
+            filesystem counts as it was at the first call.
         """
+        if path not in self._resolved:
+            self._resolved[path] = self._follow(path)
+        return self._resolved[path]
+
+    def _follow(self, path: str) -> tuple[str | None, tuple[str, ...]]:
         pending = _parts(path)
         done: list[str] = []
         passed: list[str] = []

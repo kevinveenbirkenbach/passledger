@@ -4,26 +4,48 @@ import codecs
 import re
 from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 from passledger.config import ConfigError
 
 DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S.*)")
 CLOSERS = {"*": "*/", "/*": "*/", "{#": "#}", "<!--": "-->"}
 NEAR_MISS = re.compile(r"^\s*[^\w\s'\"][^\w'\"]*?covers?\s*[:：]", re.IGNORECASE)
+REASON = "reason:"
+
+
+class Directive(NamedTuple):
+    """
+    Args:
+        values: the covers values of one directive line.
+        reason: the words after its `reason:` token, without the comment
+            closer; empty when it gives none.
+    """
+
+    values: tuple[str, ...]
+    reason: str
 
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
     """
     Args:
-        pattern: a repository-relative glob; `**` crosses directories, `*` and `?` do not.
+        pattern: a repository-relative glob; `**` crosses directories, `*`
+            and `?` do not, and a trailing `/**` also matches the path
+            before it, so `data/**` selects the entry `data` itself when it
+            is a link; a run of trailing `/**` counts as one.
 
     Returns:
         The compiled expression matching a whole path.
     """
+    while pattern.endswith("/**/**"):
+        pattern = pattern[:-3]
     out = []
     i = 0
     while i < len(pattern):
-        if pattern.startswith("**/", i):
+        if i > 0 and pattern[i:] == "/**":
+            out.append("(?:/.*)?")
+            i += 3
+        elif pattern.startswith("**/", i):
             out.append("(?:.*/)?")
             i += 3
         elif pattern.startswith("**", i):
@@ -38,7 +60,7 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
         else:
             out.append(re.escape(pattern[i]))
             i += 1
-    return re.compile(r"\A" + "".join(out) + r"\Z")
+    return re.compile(r"\A" + "".join(out) + r"\Z", re.DOTALL)
 
 
 def matcher(value: str) -> re.Pattern[str]:
@@ -78,14 +100,36 @@ def declared(path: Path) -> list[str]:
 
     Returns:
         Every `covers:` value of the file, in order, a line holding one or
-        more separated by whitespace; the closer of the comment the line
+        more separated by whitespace and ending at a `reason:` token, after
+        which the line gives its reason; the closer of the comment the line
         opens with, such as `#}` after `{#` or `-->` after `<!--`, is never
         part of a value, written with or without a space before it; the file
         is read as UTF-8, or as UTF-16 or UTF-32 when it starts with their
         byte order mark, and a UTF-8 byte order mark is dropped.
     """
-    matches = (match for match in map(DIRECTIVE.match, _lines(path)) if match)
-    return [value for match in matches for value in _values(match)]
+    return [value for directive in directives(path) for value in directive.values]
+
+
+def directives(path: Path) -> list[Directive]:
+    """
+    Args:
+        path: a test file in any language, read as `declared` reads it.
+
+    Returns:
+        Every directive line of the file, in order, with its values and reason.
+    """
+    return [_directive(match) for match in map(DIRECTIVE.match, _lines(path)) if match]
+
+
+def reasoned(path: Path) -> bool:
+    """
+    Args:
+        path: a test file in any language, read as `declared` reads it.
+
+    Returns:
+        Whether a directive line of it gives a reason after `reason:`.
+    """
+    return any(directive.reason for directive in directives(path))
 
 
 def misspelled(path: Path) -> list[int]:
@@ -98,10 +142,15 @@ def misspelled(path: Path) -> list[int]:
         than a quote and, after only punctuation and whitespace, name
         `cover` or `covers` and an ASCII or full-width colon in any case and
         spacing, such as `## covers:`, `// @covers:`, `# - cover:`,
-        `# covers :` or a `# covers:` without a value, but are no directive
-        `declared` reads.
+        `# covers :`, a `# covers:` without a value or one whose first word
+        is `reason:`, but declare no value `declared` reads.
     """
-    return [number for number, line in enumerate(_lines(path), 1) if NEAR_MISS.match(line) and not DIRECTIVE.match(line)]
+    return [number for number, line in enumerate(_lines(path), 1) if NEAR_MISS.match(line) and not _declares(line)]
+
+
+def _declares(line: str) -> bool:
+    match = DIRECTIVE.match(line)
+    return match is not None and bool(_directive(match).values)
 
 
 def _lines(path: Path) -> list[str]:
@@ -120,7 +169,11 @@ def _encoding(data: bytes) -> str:
     return "utf-8-sig"
 
 
-def _values(match: re.Match[str]) -> list[str]:
+def _directive(match: re.Match[str]) -> Directive:
     tokens = match.group(2).split()
     tokens[-1] = tokens[-1].removesuffix(CLOSERS.get(match.group(1), ""))
-    return [token for token in tokens if token]
+    words = [token for token in tokens if token]
+    if REASON not in words:
+        return Directive(tuple(words), "")
+    cut = words.index(REASON)
+    return Directive(tuple(words[:cut]), " ".join(words[cut + 1 :]))

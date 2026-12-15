@@ -2,7 +2,7 @@
 
 # Run the unit tests.
 test:
-	PYTHONPATH=src python3 -m unittest discover -s tests -t . -v
+	PYTHONPATH="$(CURDIR)/src" python3 -m unittest discover -s tests -t . -v
 
 # Run the infinito-nexus/quality checks over the whole tree.
 test-quality:
