@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.2.0] - 2026-12-15
+
+Added:
+
+- Observe: *observe* records what each test file reads and proposes *covers:*
+- Observe: *observe --check* fails when a test reads outside its inputs
+- Lint: *require-covers* asks every suite test for a mirror, rule or *covers:*
+- Covers: a directive may end with *reason:* and why it is that wide
+
+Changed:
+
+- Select: links, generated sources, environment and pytest config are inputs
+
+Fixed:
+
+- Select: each file is parsed once and its imports resolve once per run
+- Covers: *data/\*\** also matches the entry *data*, so a swapped link counts
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): observe, covers lint, select
+
 ## [0.1.2] - 2026-12-12
 
 Changed:
