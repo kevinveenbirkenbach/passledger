@@ -17,7 +17,7 @@ PYTHONPATH = "PYTHONPATH"
 ADDOPTS = "PYTEST_ADDOPTS"
 CONFIG_FILE = "pyproject.toml"
 KEYS = frozenset(
-    {"ledger", "global", "salt-env", "python-roots", "base", "base-proof", "exempt", "baseline", "suite", "mirror", "default"}
+    {"ledger", "global", "salt-env", "python-roots", "base", "base-proof", "exempt", "self-exempt", "baseline", "suite", "mirror", "default"}
 )
 SUITE_KEYS = frozenset({"name", "tests", "runner-args", "require-covers"})
 
@@ -100,6 +100,7 @@ class Config:
     base: str | None
     base_proof: str | None
     exempt: re.Pattern[str] | None
+    self_exempt: re.Pattern[str] | None
     baseline: Path | None
 
 
@@ -193,13 +194,13 @@ def _ignored_ledger(root: Path, relative: str) -> bool:
     return all(ignored(root, relative + suffix) for suffix in ("", "-wal", "-shm", "-journal"))
 
 
-def _exempt(table: dict) -> re.Pattern[str] | None:
-    if not table.get("exempt"):
+def _pattern(table: dict, key: str) -> re.Pattern[str] | None:
+    if not table.get(key):
         return None
     try:
-        return re.compile(table["exempt"])
+        return re.compile(table[key])
     except re.error as exc:
-        raise ConfigError(f"[tool.passledger] exempt: {exc}") from exc
+        raise ConfigError(f"[tool.passledger] {key}: {exc}") from exc
 
 
 def _base(table: dict) -> str | None:
@@ -316,6 +317,7 @@ def _config(root: Path, table: dict, pytest_paths: tuple[str, ...]) -> Config:
         python_roots=_python_roots(table, root, pytest_paths),
         base=_base(table),
         base_proof=_text(table, "base-proof"),
-        exempt=_exempt(table),
+        exempt=_pattern(table, "exempt"),
+        self_exempt=_pattern(table, "self-exempt"),
         baseline=_baseline(table, root),
     )

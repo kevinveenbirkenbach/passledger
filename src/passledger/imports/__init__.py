@@ -330,6 +330,17 @@ class ImportGraph:
         inits = {init for parent in parents if self._loads(init := (parent / "__init__.py").as_posix())}
         return inits.union(*(self._binary(parent, "__init__") | self._on_disk(parent, "__init__") for parent in parents))
 
+    def imported(self, test: str) -> set[str]:
+        """
+        Args:
+            test: a repository-relative `.py` test file.
+
+        Returns:
+            The repository files the test's own import statements name,
+            resolved as `direct` resolves them for the test's run.
+        """
+        return self.direct(test, self._sys_path(test))
+
     def closure(self, path: str, test: str) -> set[str]:
         """
         Args:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from pathlib import PurePosixPath
 from typing import NamedTuple
 
 from passledger.config import Config, inside
@@ -64,7 +65,10 @@ def observe(config: Config, suite: str, scope: list[str], check: bool) -> Observ
         inputs, its covers values or else its default rule, select every
         file and whose covers line gives no reason, or under a check whether a recorded read lies outside the
         inputs a test file declares; a test file whose recording proposes
-        nothing beyond its own inputs is proposed its own path.
+        nothing beyond its own inputs is proposed the repository modules its
+        own imports name, its package `__init__.py` files only when it names
+        nothing else, and its own path only when it imports no repository
+        file, which `lint` then fails unless `self-exempt` matches it.
     """
     tracked = worktree_blobs(config.root)
     inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
@@ -94,8 +98,13 @@ def _result(proposer: Proposer, test: str, recording: Recording, check: bool) ->
         outside = proposer.uncovered(requirements, needs)
         fix = tuple(proposer.fix(needs, outside)) if outside else ()
         return Result(test, {}, fix, tuple(rendered(reduced(outside))))
-    values = rendered(reduced(requirements))
+    values = rendered(reduced(requirements)) or rendered({(path, False) for path in _imported(proposer.inputs, test)})
     return Result(test, {}, tuple(values if values else rendered({(test, False)})), ())
+
+
+def _imported(inputs: Inputs, test: str) -> set[str]:
+    sources = {path for path in inputs.graph.imported(test) if path.endswith(".py") and path in inputs.files and path != test}
+    return {path for path in sources if PurePosixPath(path).name != "__init__.py"} or sources
 
 
 def proposed(observation: Observation) -> list[Result]:

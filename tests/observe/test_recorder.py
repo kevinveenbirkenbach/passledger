@@ -41,6 +41,8 @@ BODIES = {
     "updir": 'def test_updir():\n    assert (ROOT / "hop" / ".." / "a.yml").read_text()\n',
     "updir_pyc": f'def test_updir_pyc():\n    assert (ROOT / "hop" / ".." / "{PYC}").read_bytes()\n',
     "closure": 'import importlib\n\nimport lib.static\n\n\ndef test_closure():\n    assert importlib.import_module("lib.dynamic").VALUE > lib.static.VALUE\n',
+    "imports_only": "import lib.static\n\n\ndef test_imports_only():\n    assert lib.static.VALUE\n",
+    "package_only": "import lib\n\n\ndef test_package_only():\n    assert lib\n",
     "process": 'import subprocess\n\n\ndef test_process():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n',
     "sqlite": 'import sqlite3\n\n\ndef test_sqlite():\n    sqlite3.connect(":memory:").close()\n',
     "ctypes": "import ctypes\n\n\ndef test_ctypes():\n    assert ctypes.CDLL(None)\n",
@@ -139,6 +141,12 @@ class RecorderTest(unittest.TestCase):
 
     def test_the_static_import_closure_is_dropped_but_a_dynamic_import_stays(self):
         self.assertEqual(self.proposal("closure"), ["lib/dynamic.py"])
+
+    def test_a_test_reading_nothing_beyond_its_imports_is_proposed_the_modules_it_imports(self):
+        self.assertEqual(self.proposal("imports_only"), ["lib/static.py"])
+
+    def test_a_test_importing_only_a_package_is_proposed_its_init(self):
+        self.assertEqual(self.proposal("package_only"), ["lib/__init__.py"])
 
     def test_probes_without_a_repository_frame_are_ignored(self):
         self.assertEqual(self.proposal("plain"), ["tests/test_plain.py"])
