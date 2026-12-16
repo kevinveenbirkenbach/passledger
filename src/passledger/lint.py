@@ -5,16 +5,11 @@ import os
 from passledger.config import Config, ConfigError, inside
 from passledger.fingerprint import Inputs
 from passledger.gitfs import Tree, worktree_blobs, worktree_links
-from passledger.patterns import declared, matcher, misspelled, reasoned, select
+from passledger.patterns import declared, matcher, misspelled, reasoned, select, text
 
 
 def _text(config: Config, path: str) -> str:
-    if not inside(config.root, config.root / path):
-        return ""
-    try:
-        return (config.root / path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
+    return text(config.root / path) if inside(config.root, config.root / path) else ""
 
 
 def _baseline(config: Config) -> set[str]:
@@ -92,23 +87,24 @@ def covers_findings(config: Config, files: set[str]) -> list[str]:
     return findings
 
 
-def self_findings(config: Config, files: set[str]) -> list[str]:
+def self_findings(config: Config, inputs: Inputs) -> list[str]:
     """
     Args:
         config: the repository's configuration.
-        files: every path of the working tree.
+        inputs: the inputs of the working tree.
 
     Returns:
-        One line per test file of any suite whose `covers:` values name only
-        the test itself, which always counts, unless `self-exempt` matches
-        its text, sorted by test file.
+        One line per test file of any suite whose `covers:` values, globs and
+        expressions included, match only the test itself, which always
+        counts, unless `self-exempt` matches its text, sorted by test file.
     """
     globs = {glob for suite in config.suites.values() for glob in suite.tests}
     return [
         f"{test}: covers: names only the test itself, which always counts; name the files it reads or imports"
-        for test in select(globs, files)
+        for test in select(globs, inputs.files)
         if inside(config.root, config.root / test)
-        and set(declared(config.root / test)) == {test}
+        and (values := tuple(declared(config.root / test)))
+        and inputs.matches(values) == (test,)
         and not (config.self_exempt is not None and config.self_exempt.search(_text(config, test)))
     ]
 
@@ -181,5 +177,5 @@ def findings(config: Config) -> list[str]:
     """
     tracked = worktree_blobs(config.root)
     inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
-    found = mirror_findings(config, inputs.files) + covers_findings(config, inputs.files) + self_findings(config, inputs.files)
+    found = mirror_findings(config, inputs.files) + covers_findings(config, inputs.files) + self_findings(config, inputs)
     return found + default_findings(config, inputs) + require_findings(config, inputs)

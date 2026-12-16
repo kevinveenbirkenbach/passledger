@@ -43,6 +43,7 @@ BODIES = {
     "closure": 'import importlib\n\nimport lib.static\n\n\ndef test_closure():\n    assert importlib.import_module("lib.dynamic").VALUE > lib.static.VALUE\n',
     "imports_only": "import lib.static\n\n\ndef test_imports_only():\n    assert lib.static.VALUE\n",
     "package_only": "import lib\n\n\ndef test_package_only():\n    assert lib\n",
+    "linked_import": "import alias.static\n\n\ndef test_linked_import():\n    assert alias.static.VALUE\n",
     "process": 'import subprocess\n\n\ndef test_process():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n',
     "sqlite": 'import sqlite3\n\n\ndef test_sqlite():\n    sqlite3.connect(":memory:").close()\n',
     "ctypes": "import ctypes\n\n\ndef test_ctypes():\n    assert ctypes.CDLL(None)\n",
@@ -83,6 +84,7 @@ class RecorderTest(unittest.TestCase):
         py_compile.compile(str(repo.root / "lib/bypath.py"), cfile=str(repo.root / cached("bypath")), doraise=True)
         repo.write({cached("mapped"): "compiled", cached("gone"): "compiled", f"data/{PYC}": "compiled", "data/config.py": "VALUE = 5\n"})
         (repo.root / "hop").symlink_to("data/nested")
+        (repo.root / "alias").symlink_to("lib")
         repo.commit("hop")
         programs = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
         with mock.patch.dict(os.environ, {"PYTHONPATH": search_path(folder.name), "PATH": programs}):
@@ -147,6 +149,9 @@ class RecorderTest(unittest.TestCase):
 
     def test_a_test_importing_only_a_package_is_proposed_its_init(self):
         self.assertEqual(self.proposal("package_only"), ["lib/__init__.py"])
+
+    def test_a_module_imported_through_a_linked_package_is_proposed_where_the_link_leads(self):
+        self.assertEqual(self.proposal("linked_import"), ["lib/static.py"])
 
     def test_probes_without_a_repository_frame_are_ignored(self):
         self.assertEqual(self.proposal("plain"), ["tests/test_plain.py"])

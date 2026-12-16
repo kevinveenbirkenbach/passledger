@@ -153,12 +153,25 @@ def _declares(line: str) -> bool:
     return match is not None and bool(_directive(match).values)
 
 
-def _lines(path: Path) -> list[str]:
+def text(path: Path) -> str:
+    """
+    Args:
+        path: a file in any language.
+
+    Returns:
+        Its text read as `declared` reads it: UTF-8, or UTF-16 or UTF-32 when
+        it starts with their byte order mark, a UTF-8 byte order mark dropped;
+        empty when it cannot be read.
+    """
     try:
         data = path.read_bytes()
     except OSError:
-        return []
-    return data.decode(_encoding(data), errors="replace").splitlines()
+        return ""
+    return data.decode(_encoding(data), errors="replace")
+
+
+def _lines(path: Path) -> list[str]:
+    return text(path).splitlines()
 
 
 def _encoding(data: bytes) -> str:

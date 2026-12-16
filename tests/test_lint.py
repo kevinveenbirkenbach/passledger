@@ -95,6 +95,21 @@ class LintTest(unittest.TestCase):
         test = "# covers: tests/test_a.py\n# nocheck: self-covers\n"
         self.assertEqual(self.lint({"src/a.py": "", "tests/test_a.py": test}, config), (0, []))
 
+    def test_covers_pattern_matching_only_the_test_itself_fails(self):
+        code, out = self.lint({"src/a.py": "", "tests/test_a.py": "# covers: re:^tests/test_a\\.py$\n"}, MIRROR)
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(": ", 1)[0] for line in out], ["tests/test_a.py"])
+
+    def test_self_exempt_marker_in_a_utf16_test_passes(self):
+        config = MIRROR.replace("[tool.passledger]\n", "[tool.passledger]\nself-exempt = 'nocheck:\\s*self-covers\\b'\n", 1)
+        repo = Repo({"src/a.py": ""}, config)
+        self.addCleanup(repo.close)
+        (repo.root / "tests").mkdir()
+        (repo.root / "tests/test_a.py").write_bytes("# covers: tests/test_a.py\n# nocheck: self-covers\n".encode("utf-16"))
+        repo.commit("utf-16 test")
+        code, out, _ = repo.run("lint")
+        self.assertEqual((code, out), (0, ""))
+
     def test_baseline_tolerates_listed_gaps_only(self):
         config = MIRROR.replace("[tool.passledger]\n", '[tool.passledger]\nbaseline = "baseline.txt"\n', 1)
         code, out = self.lint({"src/a.py": "", "src/b.py": "", "baseline.txt": "src/a.py\n"}, config)
