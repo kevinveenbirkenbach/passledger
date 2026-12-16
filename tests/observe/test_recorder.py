@@ -41,6 +41,11 @@ BODIES = {
     "updir": 'def test_updir():\n    assert (ROOT / "hop" / ".." / "a.yml").read_text()\n',
     "updir_pyc": f'def test_updir_pyc():\n    assert (ROOT / "hop" / ".." / "{PYC}").read_bytes()\n',
     "closure": 'import importlib\n\nimport lib.static\n\n\ndef test_closure():\n    assert importlib.import_module("lib.dynamic").VALUE > lib.static.VALUE\n',
+    "imports_only": "import lib.static\n\n\ndef test_imports_only():\n    assert lib.static.VALUE\n",
+    "package_only": "import lib\n\n\ndef test_package_only():\n    assert lib\n",
+    "linked_import": "import alias.static\n\n\ndef test_linked_import():\n    assert alias.static.VALUE\n",
+    "linked_init": "import pkg.leaf\n\n\ndef test_linked_init():\n    assert pkg.leaf.VALUE\n",
+    "linked_suffix": "import mod\n\n\ndef test_linked_suffix():\n    assert mod.VALUE\n",
     "process": 'import subprocess\n\n\ndef test_process():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n',
     "sqlite": 'import sqlite3\n\n\ndef test_sqlite():\n    sqlite3.connect(":memory:").close()\n',
     "ctypes": "import ctypes\n\n\ndef test_ctypes():\n    assert ctypes.CDLL(None)\n",
@@ -81,6 +86,10 @@ class RecorderTest(unittest.TestCase):
         py_compile.compile(str(repo.root / "lib/bypath.py"), cfile=str(repo.root / cached("bypath")), doraise=True)
         repo.write({cached("mapped"): "compiled", cached("gone"): "compiled", f"data/{PYC}": "compiled", "data/config.py": "VALUE = 5\n"})
         (repo.root / "hop").symlink_to("data/nested")
+        (repo.root / "alias").symlink_to("lib")
+        repo.write({"pkg/leaf.py": "VALUE = 1\n", "package_body.py": "VALUE = 2\n", "mod_source.txt": "VALUE = 3\n"})
+        (repo.root / "pkg/__init__.py").symlink_to("../package_body.py")
+        (repo.root / "mod.py").symlink_to("mod_source.txt")
         repo.commit("hop")
         programs = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
         with mock.patch.dict(os.environ, {"PYTHONPATH": search_path(folder.name), "PATH": programs}):
@@ -139,6 +148,21 @@ class RecorderTest(unittest.TestCase):
 
     def test_the_static_import_closure_is_dropped_but_a_dynamic_import_stays(self):
         self.assertEqual(self.proposal("closure"), ["lib/dynamic.py"])
+
+    def test_a_test_reading_nothing_beyond_its_imports_is_proposed_the_modules_it_imports(self):
+        self.assertEqual(self.proposal("imports_only"), ["lib/static.py"])
+
+    def test_a_test_importing_only_a_package_is_proposed_its_init(self):
+        self.assertEqual(self.proposal("package_only"), ["lib/__init__.py"])
+
+    def test_a_module_imported_through_a_linked_package_is_proposed_where_the_link_leads(self):
+        self.assertEqual(self.proposal("linked_import"), ["lib/static.py"])
+
+    def test_a_linked_package_initializer_gives_way_to_the_module_imported_beneath_it(self):
+        self.assertEqual(self.proposal("linked_init"), ["pkg/leaf.py"])
+
+    def test_a_module_linked_to_a_file_without_a_python_suffix_is_proposed_that_file(self):
+        self.assertEqual(self.proposal("linked_suffix"), ["mod_source.txt"])
 
     def test_probes_without_a_repository_frame_are_ignored(self):
         self.assertEqual(self.proposal("plain"), ["tests/test_plain.py"])
