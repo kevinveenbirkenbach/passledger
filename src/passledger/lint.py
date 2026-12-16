@@ -96,7 +96,8 @@ def self_findings(config: Config, inputs: Inputs) -> list[str]:
     Returns:
         One line per test file of any suite whose `covers:` values, globs and
         expressions included, match only the test itself, which always
-        counts, unless `self-exempt` matches its text, sorted by test file.
+        counts, the links it passes and the file it reaches included, unless
+        `self-exempt` matches its text, sorted by test file.
     """
     globs = {glob for suite in config.suites.values() for glob in suite.tests}
     return [
@@ -104,7 +105,8 @@ def self_findings(config: Config, inputs: Inputs) -> list[str]:
         for test in select(globs, inputs.files)
         if inside(config.root, config.root / test)
         and (values := tuple(declared(config.root / test)))
-        and inputs.matches(values) == (test,)
+        and (matched := set(inputs.matches(values)))
+        and matched <= inputs.tree.inputs({test})
         and not (config.self_exempt is not None and config.self_exempt.search(_text(config, test)))
     ]
 

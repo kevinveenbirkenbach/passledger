@@ -100,6 +100,15 @@ class LintTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual([line.split(": ", 1)[0] for line in out], ["tests/test_a.py"])
 
+    def test_covers_naming_only_a_linked_test_and_its_target_fails(self):
+        repo = Repo({"src/a.py": "", "tests/impl.py": "# covers: tests/test_a.py\n"}, MIRROR)
+        self.addCleanup(repo.close)
+        (repo.root / "tests/test_a.py").symlink_to("impl.py")
+        repo.commit("linked test")
+        code, out, _ = repo.run("lint")
+        self.assertEqual(code, 1)
+        self.assertIn("tests/test_a.py: covers: names only the test itself", out)
+
     def test_self_exempt_marker_in_a_utf16_test_passes(self):
         config = MIRROR.replace("[tool.passledger]\n", "[tool.passledger]\nself-exempt = 'nocheck:\\s*self-covers\\b'\n", 1)
         repo = Repo({"src/a.py": ""}, config)
