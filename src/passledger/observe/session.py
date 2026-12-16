@@ -104,10 +104,14 @@ def _result(proposer: Proposer, test: str, recording: Recording, check: bool) ->
 
 def _imported(inputs: Inputs, test: str) -> set[str]:
     own = inputs.tree.inputs({test})
-    stored = {(path, inputs.tree.resolve(path)[0]) for path in inputs.graph.imported(test) if path.endswith(".py")}
-    sources = {(path, target) for path, target in stored if target is not None and target in inputs.files and target not in own}
+    sources = {(path, target) for path in inputs.graph.imported(test) if (target := _stored(inputs, path, own))}
     modules = {target for path, target in sources if PurePosixPath(path).name != "__init__.py"}
     return modules or {target for _, target in sources}
+
+
+def _stored(inputs: Inputs, path: str, own: set[str]) -> str | None:
+    target = inputs.tree.resolve(path)[0] if path.endswith(".py") else None
+    return target if target is not None and target in inputs.files and target not in own else None
 
 
 def proposed(observation: Observation) -> list[Result]:
