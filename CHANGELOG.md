@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0] - 2026-12-17
+
+Added:
+
+- Lint: a *covers:* line naming only the test itself fails
+- Config: *self-exempt* lets a marked test keep a self-only *covers:* line
+- Observe: a test reading only its imports is proposed the modules it imports
+
+Fixed:
+
+- Lint: globs, *re:* values and linked tests count for the self-only check
+- Lint: a UTF-16 or UTF-32 test is read for its *self-exempt* marker
+- Observe: an import through a link proposes the file the link reaches
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): covers lint, observe imports
+
 ## [0.2.0] - 2026-12-15
 
 Added:
