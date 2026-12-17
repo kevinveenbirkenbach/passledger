@@ -92,6 +92,8 @@ class Recorder:
         relative = self.frames.relative(absolute)
         if relative is None:
             relative = self.frames.relative(os.path.normpath(absolute))
+        if relative is None:
+            relative = self.frames.relative(os.path.realpath(absolute))
         if relative is not None:
             with self._lock:
                 self.accesses.setdefault(relative, set()).add(kind)

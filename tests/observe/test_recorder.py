@@ -27,6 +27,11 @@ BODIES = {
     "listing": 'def test_listing():\n    assert sorted(os.listdir(ROOT / "data"))\n',
     "read": 'def test_read():\n    assert (ROOT / "data" / "a.yml").read_text()\n',
     "missing": 'def test_missing():\n    assert not (ROOT / "data" / "nested" / "gone.yml").exists()\n',
+    "outside_link": (
+        "def test_outside_link(tmp_path):\n"
+        '    (tmp_path / "alias").symlink_to(ROOT / "data")\n'
+        '    assert (tmp_path / "alias" / "a.yml").read_text()\n'
+    ),
     "chdir": 'def test_chdir(monkeypatch):\n    monkeypatch.chdir(ROOT / "data" / "nested")\n    with open("c.yml") as handle:\n        assert handle.read()\n',
     "relative": 'def test_relative():\n    assert not os.path.exists("c.yml")\n',
     "bypath": (
@@ -112,6 +117,9 @@ class RecorderTest(unittest.TestCase):
 
     def test_a_read_alone_does_not_widen(self):
         self.assertEqual(self.proposal("read"), ["data/a.yml"])
+
+    def test_a_read_through_a_link_outside_the_repository_is_proposed_where_the_link_leads(self):
+        self.assertEqual(self.proposal("outside_link"), ["data/a.yml"])
 
     def test_a_missing_path_widens_to_its_parent_directory(self):
         self.assertEqual(self.proposal("missing"), ["data/nested/**"])
