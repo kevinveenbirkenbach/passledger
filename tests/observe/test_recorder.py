@@ -32,6 +32,11 @@ BODIES = {
         '    (tmp_path / "alias").symlink_to(ROOT / "data")\n'
         '    assert (tmp_path / "alias" / "a.yml").read_text()\n'
     ),
+    "outside_chain": (
+        "def test_outside_chain(tmp_path):\n"
+        '    (tmp_path / "alias").symlink_to(ROOT / "pointer")\n'
+        '    assert (tmp_path / "alias").read_text()\n'
+    ),
     "chdir": 'def test_chdir(monkeypatch):\n    monkeypatch.chdir(ROOT / "data" / "nested")\n    with open("c.yml") as handle:\n        assert handle.read()\n',
     "relative": 'def test_relative():\n    assert not os.path.exists("c.yml")\n',
     "bypath": (
@@ -95,6 +100,7 @@ class RecorderTest(unittest.TestCase):
         repo.write({"pkg/leaf.py": "VALUE = 1\n", "package_body.py": "VALUE = 2\n", "mod_source.txt": "VALUE = 3\n"})
         (repo.root / "pkg/__init__.py").symlink_to("../package_body.py")
         (repo.root / "mod.py").symlink_to("mod_source.txt")
+        (repo.root / "pointer").symlink_to("data/a.yml")
         repo.commit("hop")
         programs = os.pathsep.join([str(PROGRAMS), os.environ["PATH"]])
         with mock.patch.dict(os.environ, {"PYTHONPATH": search_path(folder.name), "PATH": programs}):
@@ -120,6 +126,9 @@ class RecorderTest(unittest.TestCase):
 
     def test_a_read_through_a_link_outside_the_repository_is_proposed_where_the_link_leads(self):
         self.assertEqual(self.proposal("outside_link"), ["data/a.yml"])
+
+    def test_a_link_outside_the_repository_to_a_link_inside_keeps_the_inner_link(self):
+        self.assertEqual(self.proposal("outside_chain"), ["data/a.yml", "pointer"])
 
     def test_a_missing_path_widens_to_its_parent_directory(self):
         self.assertEqual(self.proposal("missing"), ["data/nested/**"])
