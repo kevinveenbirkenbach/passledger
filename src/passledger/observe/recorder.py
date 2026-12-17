@@ -26,6 +26,7 @@ PROCESSES = frozenset(
 EVENTS = frozenset({"open"}) | LISTINGS | SQLITE | PROCESSES
 IMPORT_FRAMES = ("<frozen importlib", "<frozen zipimport")
 DETAILS = 5
+LINK_HOPS = 40
 DETAIL_LENGTH = 300
 
 
@@ -92,9 +93,37 @@ class Recorder:
         relative = self.frames.relative(absolute)
         if relative is None:
             relative = self.frames.relative(os.path.normpath(absolute))
+        if relative is None:
+            relative = self._entered(absolute)
         if relative is not None:
             with self._lock:
                 self.accesses.setdefault(relative, set()).add(kind)
+
+    def _entered(self, absolute: str) -> str | None:
+        pending = _steps(absolute)
+        head, hops = "/", 0
+        while pending and hops <= LINK_HOPS:
+            part = pending.pop(0)
+            if part == "..":
+                head = os.path.dirname(head)
+                continue
+            candidate = os.path.join(head, part)
+            if self.frames.relative(candidate) is not None:
+                return self.frames.relative(_collapsed("/".join((candidate, *pending))))
+            target = self._link(candidate)
+            if target is None:
+                head = candidate
+                continue
+            hops += 1
+            pending[:0] = _steps(target)
+            head = "/" if target.startswith("/") else head
+        return None
+
+    def _link(self, path: str) -> str | None:
+        try:
+            return self._original["readlink"](path)
+        except OSError:
+            return None
 
     def _busy(self) -> bool:
         return getattr(self._local, "busy", False)
@@ -271,6 +300,10 @@ class Recorder:
 
 def _collapsed(path: str) -> str:
     return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
+def _steps(path: str) -> list[str]:
+    return [part for part in path.split("/") if part not in ("", ".")]
 
 
 def _reads(mode: Any, flags: Any) -> bool:
