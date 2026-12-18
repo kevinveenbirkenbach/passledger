@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.0] - 2026-12-18
+
+Added:
+
+- Observe: a file search can announce its globs through *sys.audit*
+- Observe: an announced glob is proposed and checked as a *covers:* value
+
+Fixed:
+
+- Observe: a glob matching no file widens to the nearest tree with one
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): observe glob scopes
+
 ## [0.3.1] - 2026-12-18
 
 Fixed:
