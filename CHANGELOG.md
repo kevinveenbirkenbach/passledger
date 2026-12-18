@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.1] - 2026-12-18
+
+Fixed:
+
+- Observe: a read through a link outside the repository is recorded
+- Observe: an outside link into a repository link keeps that link as input
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): observe outside links
+
 ## [0.3.0] - 2026-12-17
 
 Added:
