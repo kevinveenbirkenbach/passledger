@@ -100,6 +100,19 @@ BODIES = {
     "glob_nested_unended": body("glob_nested_unended", START.format(YAML), *scoped(NESTED_YAML, LIST_NESTED), LIST_DATA),
     "glob_invalid": body("glob_invalid", *scoped('("data/*.yml", "data/a b.yml")', LIST_DATA)),
     "glob_unstarted": body("glob_unstarted", END),
+    "glob_absolute": body("glob_absolute", *scoped('("/data/*.yml",)', LIST_DATA)),
+    "glob_dotdot": body("glob_dotdot", *scoped('("data/../lib/*.py",)', LIST_DATA)),
+    "glob_linked": body("glob_linked", *scoped(YAML, LIST_DATA, 'assert os.listdir(ROOT / "hop")')),
+    "glob_linked_back": body("glob_linked_back", *scoped(YAML, 'assert os.listdir(ROOT / "alias" / ".." / "data")')),
+    "glob_resumed": (
+        f"def found():\n    {START.format(NESTED_YAML)}\n    yield 1\n    yield {LIST_NESTED[len('assert '):]}\n    {END}\n\n\n"
+        f"def helper(walk):\n    {START.format(YAML)}\n    try:\n        return next(walk)\n    finally:\n        {END}\n\n\n"
+        + body("glob_resumed", "walk = found()", "assert next(walk)", "assert helper(walk)")
+    ),
+    "glob_generator": (
+        f"def found():\n    {START.format(YAML)}\n    try:\n        yield sorted(os.listdir(ROOT / 'data'))\n    finally:\n        {END}\n\n\n"
+        + body("glob_generator", "walk = found()", "assert next(walk)", LIST_NESTED, "walk.close()")
+    ),
 }
 
 
@@ -266,6 +279,22 @@ class RecorderTest(unittest.TestCase):
     def test_an_invalid_glob_or_an_end_without_start_is_unrecordable(self):
         self.assertIn("glob", self.reasons("glob_invalid"))
         self.assertIn("glob", self.reasons("glob_unstarted"))
+
+    def test_an_absolute_glob_or_one_with_a_dot_part_is_unrecordable(self):
+        self.assertIn("glob", self.reasons("glob_absolute"))
+        self.assertIn("glob", self.reasons("glob_dotdot"))
+
+    def test_a_listing_through_a_link_inside_a_glob_scope_records_as_usual(self):
+        self.assertEqual(self.proposal("glob_linked"), ["data/*.yml", "data/nested/**", "hop"])
+
+    def test_a_listing_through_a_link_that_a_later_dot_dot_leaves_records_as_usual(self):
+        self.assertIn("alias", self.proposal("glob_linked_back"))
+
+    def test_a_resumed_generator_holds_its_listing_in_its_own_scope(self):
+        self.assertEqual(self.proposal("glob_resumed"), ["data/*.yml", "data/nested/**"])
+
+    def test_a_listing_between_two_yields_of_a_generator_helper_records_as_usual(self):
+        self.assertEqual(self.proposal("glob_generator"), ["data/*.yml", "data/nested/**"])
 
     def test_an_allowlisted_library_counts_beyond_its_probe(self):
         self.assertIn("ctypes", self.reasons("selinux_call"))
