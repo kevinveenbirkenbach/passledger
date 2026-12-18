@@ -100,6 +100,12 @@ BODIES = {
     "glob_nested_unended": body("glob_nested_unended", START.format(YAML), *scoped(NESTED_YAML, LIST_NESTED), LIST_DATA),
     "glob_invalid": body("glob_invalid", *scoped('("data/*.yml", "data/a b.yml")', LIST_DATA)),
     "glob_unstarted": body("glob_unstarted", END),
+    "glob_absolute": body("glob_absolute", *scoped('("/data/*.yml",)', LIST_DATA)),
+    "glob_dotdot": body("glob_dotdot", *scoped('("data/../lib/*.py",)', LIST_DATA)),
+    "glob_generator": (
+        f"def found():\n    {START.format(YAML)}\n    try:\n        yield sorted(os.listdir(ROOT / 'data'))\n    finally:\n        {END}\n\n\n"
+        + body("glob_generator", "walk = found()", "assert next(walk)", LIST_NESTED, "walk.close()")
+    ),
 }
 
 
@@ -266,6 +272,13 @@ class RecorderTest(unittest.TestCase):
     def test_an_invalid_glob_or_an_end_without_start_is_unrecordable(self):
         self.assertIn("glob", self.reasons("glob_invalid"))
         self.assertIn("glob", self.reasons("glob_unstarted"))
+
+    def test_an_absolute_glob_or_one_with_a_dot_part_is_unrecordable(self):
+        self.assertIn("glob", self.reasons("glob_absolute"))
+        self.assertIn("glob", self.reasons("glob_dotdot"))
+
+    def test_a_listing_between_two_yields_of_a_generator_helper_records_as_usual(self):
+        self.assertEqual(self.proposal("glob_generator"), ["data/*.yml", "data/nested/**"])
 
     def test_an_allowlisted_library_counts_beyond_its_probe(self):
         self.assertIn("ctypes", self.reasons("selinux_call"))

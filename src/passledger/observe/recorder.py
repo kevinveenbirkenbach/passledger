@@ -43,11 +43,17 @@ class Scope(NamedTuple):
         globs: the globs a file discovery helper filters its walk by; empty
             when it announced none it may, so its notes count as usual.
         notes: the repository-relative paths listed or stat'ed while the
-            scope is innermost, each with its kind, held until it ends.
+            scope is the innermost one whose frame runs, each with its
+            kind, held until it ends.
+        frame: the helper's frame that announced the globs; only what runs
+            beneath it is held, so a generator helper's caller, running
+            between two yields, records as usual, and only the same frame
+            ends the scope.
     """
 
     globs: tuple[str, ...]
     notes: list[tuple[str, str]]
+    frame: FrameType
 
 
 class Recorder:
@@ -121,12 +127,19 @@ class Recorder:
             self._noted(relative, kind)
 
     def _noted(self, relative: str, kind: str) -> None:
-        stack = getattr(self._local, "scopes", None)
-        if kind in SCOPED and stack and stack[-1].globs:
-            stack[-1].notes.append((relative, kind))
+        scope = self._holding() if kind in SCOPED else None
+        if scope is not None and scope.globs:
+            scope.notes.append((relative, kind))
             return
         with self._lock:
             self.accesses.setdefault(relative, set()).add(kind)
+
+    def _holding(self) -> Scope | None:
+        stack = getattr(self._local, "scopes", None)
+        if not stack:
+            return None
+        running = _running()
+        return next((scope for scope in reversed(stack) if scope.frame in running), None)
 
     def _scopes(self) -> list[Scope]:
         stack = getattr(self._local, "scopes", None)
@@ -137,15 +150,16 @@ class Recorder:
         return stack
 
     def _scope(self, event: str, args: tuple, frame: FrameType) -> None:
-        if event == GLOB:
-            self._scopes().append(Scope(self._announced(args[0] if args else None, frame), []))
-            return
         stack = self._scopes()
-        if not stack:
-            self.flag("glob", f"{GLOB_END} without {GLOB} at {self.frames.location(frame)}")
+        if event == GLOB:
+            stack.append(Scope(self._announced(args[0] if args else None, frame), [], frame))
+            return
+        index = next((index for index in reversed(range(len(stack))) if stack[index].frame is frame), None)
+        if index is None:
+            self.flag("glob", f"{GLOB_END} without {GLOB} in the same frame at {self.frames.location(frame)}")
             return
         with self._lock:
-            self.globs.update(stack.pop().globs)
+            self.globs.update(stack.pop(index).globs)
 
     def _announced(self, patterns: Any, frame: FrameType) -> tuple[str, ...]:
         where = self.frames.location(frame)
@@ -366,9 +380,17 @@ def _collapsed(path: str) -> str:
 
 
 def _glob(pattern: Any) -> bool:
-    if not isinstance(pattern, str) or pattern in ("", REASON):
+    if not isinstance(pattern, str) or pattern in ("", REASON) or pattern.startswith(("re:", "/")):
         return False
-    return not pattern.startswith("re:") and not UNWRITABLE.search(pattern)
+    return not UNWRITABLE.search(pattern) and not {".", ".."} & set(pattern.split("/"))
+
+
+def _running() -> set[FrameType]:
+    frames, frame = set(), sys._getframe(1)
+    while frame is not None:
+        frames.add(frame)
+        frame = frame.f_back
+    return frames
 
 
 def _steps(path: str) -> list[str]:
