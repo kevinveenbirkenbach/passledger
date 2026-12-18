@@ -177,6 +177,20 @@ class ProposerTest(unittest.TestCase):
         needs = Needs(("data/nested/**",), ("tests/test_x.py",), True)
         self.assertEqual(proposer.unheld(("data/*/c.yml", "data/nested/*.yml"), needs), {"data/*/c.yml"})
 
+    def test_a_bracket_is_a_literal_character_of_the_glob_prefix(self):
+        proposer, _ = self.proposer({})
+        needs = Needs(("data/[abc]/**",), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.unheld(("data/[abc]/*.yml",), needs), set())
+
+    def test_a_glob_matching_no_file_gives_way_to_the_nearest_tree_holding_one(self):
+        proposer, _ = self.proposer({})
+        cases = (("data/*.txt", ["data/**", "lib/a.py"]), ("data/gone/*.yml", ["data/**", "lib/a.py"]), ("gone/*.yml", ["**"]))
+        for glob, expected in cases:
+            with self.subTest(glob=glob):
+                self.assertEqual(proposer.proposal({("lib/a.py", False)}, (glob,)), expected)
+        needs = Needs(("lib/a.py",), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.fix(needs, set(), {"data/*.txt"}), ["data/**", "lib/a.py"])
+
     def test_a_loose_glob_joins_the_fix_unless_its_tree_does(self):
         proposer, _ = self.proposer({})
         needs = Needs(("data/a.yml",), ("tests/test_x.py",), True)

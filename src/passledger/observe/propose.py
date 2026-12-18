@@ -16,7 +16,7 @@ EVERYTHING: Requirement = ("", True)
 READS = frozenset({"list", "read"})
 SURROGATES = re.compile(r"[\ud800-\udfff]")
 SPECIAL = re.compile(r"[*?\s\ud800-\udfff]")
-WILDCARD = re.compile(r"[*?\[]")
+WILDCARD = re.compile(r"[*?]")
 
 
 class Proposer:
@@ -201,9 +201,17 @@ class Proposer:
         Returns:
             The covers values of both, sorted: `**` alone once every file is
             required, and a glob only where neither a proposed tree nor the
-            global inputs hold it, as `unheld` judges.
+            global inputs hold it, as `unheld` judges; a glob that matches no
+            file gives way to the `/**` of the nearest directory above its
+            first wildcard that holds a file, or `**`, since `lint` fails a
+            value matching nothing.
         """
-        return _joined(rendered(reduced(requirements)), globs, self._global_values)
+        return _joined(rendered(reduced(requirements)), map(self._usable, globs), self._global_values)
+
+    def _usable(self, glob: str) -> str:
+        if self.inputs.matches((glob,)):
+            return glob
+        return _value(self._filled(_prefix(glob)), True)
 
     def fix(self, needs: Needs, outside: set[Requirement], globs: set[str]) -> list[str]:
         """
@@ -214,12 +222,13 @@ class Proposer:
 
         Returns:
             The covers values of one directive that declares all three, so it
-            replaces the test file's covers lines or its default rule.
+            replaces the test file's covers lines or its default rule; a
+            glob that matches no file gives way as in `proposal`.
         """
         parsed = {value: _requirement(value) for value in needs.patterns}
         kept = {value for value, requirement in parsed.items() if requirement is None}
         merged = reduced({requirement for requirement in parsed.values() if requirement is not None} | outside)
-        return ["**"] if EVERYTHING in merged else _joined({*kept, *rendered(merged)}, globs, set())
+        return ["**"] if EVERYTHING in merged else _joined({*kept, *rendered(merged)}, map(self._usable, globs), set())
 
 
 def reduced(requirements: set[Requirement]) -> set[Requirement]:
@@ -255,7 +264,8 @@ def rendered(requirements: set[Requirement]) -> list[str]:
 
 def _joined(values: Collection[str], globs: Iterable[str], held: set[str]) -> list[str]:
     known = {*values, *held}
-    return sorted({*values, *(glob for glob in map(_collapsed, globs) if not _held(glob, known))})
+    joined = {*values, *(glob for glob in map(_collapsed, globs) if not _held(glob, known))}
+    return ["**"] if "**" in joined else sorted(joined)
 
 
 def _held(glob: str, values: set[str]) -> bool:
