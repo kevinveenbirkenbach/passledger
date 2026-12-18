@@ -44,7 +44,8 @@ class Scope(NamedTuple):
             when it announced none it may, so its notes count as usual.
         notes: the repository-relative paths listed or stat'ed while the
             scope is the innermost one whose frame runs, each with its
-            kind, held until it ends.
+            kind, held until it ends; a path that passes a link counts as
+            usual, since the globs never see where the link leads.
         frame: the helper's frame that announced the globs; only what runs
             beneath it is held, so a generator helper's caller, running
             between two yields, records as usual, and only the same frame
@@ -67,6 +68,7 @@ class Recorder:
     def __init__(self, root: str, report: str) -> None:
         self.frames = Frames(root)
         self.report = report
+        self._real = os.path.realpath(root)
         self.accesses: dict[str, set[str]] = {}
         self.reasons: dict[str, list[str]] = {}
         self.ignored: Counter[str] = Counter()
@@ -128,11 +130,15 @@ class Recorder:
 
     def _noted(self, relative: str, kind: str) -> None:
         scope = self._holding() if kind in SCOPED else None
-        if scope is not None and scope.globs:
+        if scope is not None and scope.globs and not self._linked(relative):
             scope.notes.append((relative, kind))
             return
         with self._lock:
             self.accesses.setdefault(relative, set()).add(kind)
+
+    def _linked(self, relative: str) -> bool:
+        path = os.path.join(self._real, relative)
+        return os.path.realpath(path) != os.path.normpath(path)
 
     def _holding(self) -> Scope | None:
         stack = getattr(self._local, "scopes", None)
