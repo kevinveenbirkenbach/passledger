@@ -28,12 +28,15 @@ class Recording(NamedTuple):
         ignored: label of each allowlisted probe to how many of its events
             the recording ignored.
         output: the end of the runner's output when the run cannot be recorded.
+        globs: the globs a file discovery helper announced around a walk
+            it ended, whose listings and stats they replace.
     """
 
     accesses: dict[str, tuple[str, ...]]
     reasons: dict[str, list[str]]
     ignored: dict[str, int]
     output: str
+    globs: tuple[str, ...]
 
 
 def record(config: Config, suite: str, tests: list[str]) -> dict[str, Recording]:
@@ -73,7 +76,7 @@ def _record(root: Path, argv: list[str], base: dict[str, str], test: str) -> Rec
 
 def _parsed(report: Path, returncode: int, output: str) -> Recording:
     if not report.is_file():
-        return Recording({}, {"no report": [f"pytest exited with {returncode} before the session ended"]}, {}, output)
+        return Recording({}, {"no report": [f"pytest exited with {returncode} before the session ended"]}, {}, output, ())
     data = json.loads(report.read_text(encoding="utf-8"))
     reasons: dict[str, list[str]] = data["reasons"]
     status = data["exitstatus"]
@@ -85,4 +88,4 @@ def _parsed(report: Path, returncode: int, output: str) -> Recording:
     if calls < data["collected"]:
         reasons.setdefault("no calls", []).append(f"{calls} of {data['collected']} collected cases called")
     accesses = {path: tuple(kinds) for path, kinds in data["accesses"].items()}
-    return Recording(accesses, reasons, data["ignored"], output if reasons else "")
+    return Recording(accesses, reasons, data["ignored"], output if reasons else "", tuple(data.get("globs", ())))
