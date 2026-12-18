@@ -1,0 +1,37 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(docker * build*)",
+      "Bash(docker * push*)",
+      "Bash(docker * run *)",
+      "Bash(docker build*)",
+      "Bash(docker push*)",
+      "Bash(docker run *)",
+      "Bash(git commit*)",
+      "Edit(**/.claude/*.json)",
+      "Write(**/.claude/*.json)"
+    ],
+    "deny": [
+      "Bash(for *)",
+      "Bash(gh pr merge*)",
+      "Bash(gh secret *)",
+      "Bash(git --git-dir*)",
+      "Bash(git --work-tree*)",
+      "Bash(git -c *)",
+      "Bash(git branch -D*)",
+      "Bash(git clean*)",
+      "Bash(git commit *--amend*)",
+      "Bash(git push*)",
+      "Bash(git reset --hard*)",
+      "Bash(sudo *)",
+      "Bash(until *)",
+      "Bash(while *)"
+    ]
+  },
+  "sandbox": {
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "enabled": true,
+    "failIfUnavailable": true
+  }
+}
