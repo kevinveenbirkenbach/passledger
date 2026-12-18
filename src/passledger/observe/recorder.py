@@ -43,8 +43,9 @@ class Scope(NamedTuple):
         globs: the globs a file discovery helper filters its walk by; empty
             when it announced none it may, so its notes count as usual.
         notes: the repository-relative paths listed or stat'ed while the
-            scope is the innermost one whose frame runs, each with its
-            kind, held until it ends; a path that passes a link counts as
+            scope is the newest one of the nearest running frame that
+            announced one, each with its kind, held until it ends; a path
+            that passes a link, even one a later `..` leaves, counts as
             usual, since the globs never see where the link leads.
         frame: the helper's frame that announced the globs; only what runs
             beneath it is held, so a generator helper's caller, running
@@ -137,15 +138,22 @@ class Recorder:
             self.accesses.setdefault(relative, set()).add(kind)
 
     def _linked(self, relative: str) -> bool:
-        path = os.path.join(self._real, relative)
-        return os.path.realpath(path) != os.path.normpath(path)
+        path = self._real
+        for part in relative.split("/"):
+            path = os.path.join(path, part)
+            if part != ".." and os.path.islink(path):
+                return True
+        return False
 
     def _holding(self) -> Scope | None:
         stack = getattr(self._local, "scopes", None)
-        if not stack:
-            return None
-        running = _running()
-        return next((scope for scope in reversed(stack) if scope.frame in running), None)
+        frame = sys._getframe(1) if stack else None
+        while frame is not None:
+            scope = next((scope for scope in reversed(stack) if scope.frame is frame), None)
+            if scope is not None:
+                return scope
+            frame = frame.f_back
+        return None
 
     def _scopes(self) -> list[Scope]:
         stack = getattr(self._local, "scopes", None)
@@ -389,14 +397,6 @@ def _glob(pattern: Any) -> bool:
     if not isinstance(pattern, str) or pattern in ("", REASON) or pattern.startswith(("re:", "/")):
         return False
     return not UNWRITABLE.search(pattern) and not {".", ".."} & set(pattern.split("/"))
-
-
-def _running() -> set[FrameType]:
-    frames, frame = set(), sys._getframe(1)
-    while frame is not None:
-        frames.add(frame)
-        frame = frame.f_back
-    return frames
 
 
 def _steps(path: str) -> list[str]:
