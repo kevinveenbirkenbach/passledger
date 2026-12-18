@@ -20,6 +20,22 @@ from tests.repo import Repo
 
 PROGRAMS = Path(__file__).parent / "bin"
 PYC = f"__pycache__/config.{sys.implementation.cache_tag}.pyc"
+START = 'sys.audit("passledger.glob", {})'
+END = 'sys.audit("passledger.glob.end")'
+YAML = '("data/*.yml",)'
+NESTED_YAML = '("data/nested/*.yml",)'
+LIST_DATA = 'assert sorted(os.listdir(ROOT / "data"))'
+LIST_NESTED = 'assert os.listdir(ROOT / "data" / "nested")'
+
+
+def scoped(patterns, *lines):
+    return [START.format(patterns), "try:", *(f"    {line}" for line in lines), "finally:", f"    {END}"]
+
+
+def body(name, *lines):
+    return f"def test_{name}():\n" + "".join(f"    {line}\n" for line in lines)
+
+
 BODIES = {
     "plain": "def test_plain():\n    assert ROOT\n",
     "probe_root": 'def test_probe_root():\n    assert not os.path.exists(ROOT / "pytest.ini")\n',
@@ -76,6 +92,14 @@ BODIES = {
     "self_probe": 'import ctypes.util\n\n\ndef test_self_probe():\n    assert ctypes.util.find_library("c")\n',
     "selinux_call": "from ansible.module_utils.compat import selinux\n\n\ndef test_selinux_call():\n    assert selinux.pid()\n",
     "ip_call": "from ansible.utils import vars as ansible_vars\n\n\ndef test_ip_call():\n    ansible_vars.link()\n",
+    "glob_listing": body("glob_listing", *scoped(YAML, LIST_DATA)),
+    "glob_walk": body("glob_walk", *scoped('["data/*.yml"]', 'assert [path for path, _, _ in os.walk(ROOT / "data") if os.path.isdir(path)]')),
+    "glob_read": body("glob_read", *scoped(YAML, LIST_DATA, 'assert (ROOT / "data" / "a.yml").read_text()')),
+    "glob_unended": body("glob_unended", START.format(YAML), LIST_DATA),
+    "glob_nested": body("glob_nested", *scoped(YAML, LIST_DATA, *scoped(NESTED_YAML, LIST_NESTED))),
+    "glob_nested_unended": body("glob_nested_unended", START.format(YAML), *scoped(NESTED_YAML, LIST_NESTED), LIST_DATA),
+    "glob_invalid": body("glob_invalid", *scoped('("data/*.yml", "data/a b.yml")', LIST_DATA)),
+    "glob_unstarted": body("glob_unstarted", END),
 }
 
 
@@ -220,6 +244,28 @@ class RecorderTest(unittest.TestCase):
 
     def test_the_same_probe_from_the_test_itself_counts(self):
         self.assertIn("process", self.reasons("self_probe"))
+
+    def test_a_listing_inside_an_ended_glob_scope_is_proposed_as_the_glob(self):
+        self.assertEqual(self.proposal("glob_listing"), ["data/*.yml"])
+
+    def test_a_walk_with_stats_inside_an_ended_glob_scope_is_proposed_as_the_glob(self):
+        self.assertEqual(self.proposal("glob_walk"), ["data/*.yml"])
+
+    def test_a_read_inside_a_glob_scope_stays_beside_the_glob(self):
+        self.assertEqual(self.proposal("glob_read"), ["data/*.yml", "data/a.yml"])
+
+    def test_a_glob_scope_never_ended_records_its_listing_as_usual(self):
+        self.assertEqual(self.proposal("glob_unended"), ["data/**"])
+
+    def test_nested_ended_glob_scopes_each_replace_their_own_listing(self):
+        self.assertEqual(self.proposal("glob_nested"), ["data/*.yml", "data/nested/*.yml"])
+
+    def test_an_inner_glob_beneath_the_listing_of_an_outer_scope_never_ended_is_dropped(self):
+        self.assertEqual(self.proposal("glob_nested_unended"), ["data/**"])
+
+    def test_an_invalid_glob_or_an_end_without_start_is_unrecordable(self):
+        self.assertIn("glob", self.reasons("glob_invalid"))
+        self.assertIn("glob", self.reasons("glob_unstarted"))
 
     def test_an_allowlisted_library_counts_beyond_its_probe(self):
         self.assertIn("ctypes", self.reasons("selinux_call"))

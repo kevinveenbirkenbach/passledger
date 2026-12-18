@@ -44,7 +44,7 @@ class ProposerTest(unittest.TestCase):
         cls.inputs = Inputs(load(repo.root), Tree(tracked, worktree_links(repo.root, tracked), repo.root, True))
 
     def proposer(self, accesses):
-        recording = Recording({path: tuple(kinds) for path, kinds in accesses.items()}, {}, {}, "")
+        recording = Recording({path: tuple(kinds) for path, kinds in accesses.items()}, {}, {}, "", ())
         return Proposer(self.inputs, [recording]), recording
 
     def requirements(self, accesses, own=()):
@@ -144,7 +144,59 @@ class ProposerTest(unittest.TestCase):
         needs = Needs(("data/a.yml",), ("pyproject.toml", "tests/test_x.py"), True)
         outside = proposer.uncovered({("data/a.yml", False), ("data/b.yml", False)}, needs)
         self.assertEqual(outside, {("data/b.yml", False)})
-        self.assertEqual(proposer.fix(needs, outside), ["data/a.yml", "data/b.yml"])
+        self.assertEqual(proposer.fix(needs, outside, set()), ["data/a.yml", "data/b.yml"])
+
+    def test_a_glob_is_proposed_beside_the_requirements_unless_a_tree_holds_it(self):
+        proposer, _ = self.proposer({})
+        cases = (
+            (set(), ["data/*.yml"]),
+            ({("data/a.yml", False)}, ["data/*.yml", "data/a.yml"]),
+            ({("data", True)}, ["data/**"]),
+            ({("lib/a.py", False), ("data/nested", True)}, ["data/*.yml", "data/nested/**", "lib/a.py"]),
+            ({EVERYTHING}, ["**"]),
+        )
+        for requirements, expected in cases:
+            with self.subTest(requirements=requirements):
+                self.assertEqual(proposer.proposal(requirements, ("data/*.yml",)), expected)
+
+    def test_a_glob_beneath_a_global_tree_or_naming_a_global_input_is_not_proposed(self):
+        proposer, _ = self.proposer({})
+        self.assertEqual(proposer.proposal(set(), ("shared/*.yml", "shared/**/**", "**/*.yml")), ["**/*.yml"])
+
+    def test_a_glob_is_held_by_itself_or_a_tree_above_its_first_wildcard(self):
+        proposer, _ = self.proposer({})
+        held = (("data/*.yml",), ("data/**",), ("**",), ("data/**/**",), ("data/*.yml", "lib/a.py"))
+        loose = (("data/a.yml",), ("data/*",), ("data/nested/**",), ("re:\\Adata/.*\\.yml\\Z",), ("lib/a.py",))
+        cases = [(patterns, set()) for patterns in held] + [(patterns, {"data/*.yml"}) for patterns in loose]
+        for patterns, expected in cases:
+            with self.subTest(patterns=patterns):
+                self.assertEqual(proposer.unheld(("data/*.yml",), Needs(patterns, ("tests/test_x.py",), True)), expected)
+
+    def test_a_glob_with_a_wildcard_directory_is_held_only_above_it(self):
+        proposer, _ = self.proposer({})
+        needs = Needs(("data/nested/**",), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.unheld(("data/*/c.yml", "data/nested/*.yml"), needs), {"data/*/c.yml"})
+
+    def test_a_bracket_is_a_literal_character_of_the_glob_prefix(self):
+        proposer, _ = self.proposer({})
+        needs = Needs(("data/[abc]/**",), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.unheld(("data/[abc]/*.yml",), needs), set())
+
+    def test_a_glob_matching_no_file_gives_way_to_the_nearest_tree_holding_one(self):
+        proposer, _ = self.proposer({})
+        cases = (("data/*.txt", ["data/**", "lib/a.py"]), ("data/gone/*.yml", ["data/**", "lib/a.py"]), ("gone/*.yml", ["**"]))
+        for glob, expected in cases:
+            with self.subTest(glob=glob):
+                self.assertEqual(proposer.proposal({("lib/a.py", False)}, (glob,)), expected)
+        needs = Needs(("lib/a.py",), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.fix(needs, set(), {"data/*.txt"}), ["data/**", "lib/a.py"])
+
+    def test_a_loose_glob_joins_the_fix_unless_its_tree_does(self):
+        proposer, _ = self.proposer({})
+        needs = Needs(("data/a.yml",), ("tests/test_x.py",), True)
+        self.assertEqual(proposer.fix(needs, set(), {"data/*.yml"}), ["data/*.yml", "data/a.yml"])
+        self.assertEqual(proposer.fix(needs, {("data", True)}, {"data/*.yml"}), ["data/**"])
+        self.assertEqual(proposer.fix(needs, {EVERYTHING}, {"data/*.yml"}), ["**"])
 
     def test_a_tree_is_covered_only_by_a_value_naming_it_or_an_ancestor_as_a_whole_tree(self):
         proposer, _ = self.proposer({})

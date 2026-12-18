@@ -5,9 +5,9 @@ from pathlib import PurePosixPath
 from typing import NamedTuple
 
 from passledger.config import Config, inside
-from passledger.fingerprint import Inputs
+from passledger.fingerprint import Inputs, Needs
 from passledger.gitfs import Tree, worktree_blobs, worktree_links
-from passledger.observe.propose import Proposer, reduced, rendered
+from passledger.observe.propose import Proposer, Requirement, reduced, rendered
 from passledger.observe.run import Recording, record
 from passledger.patterns import reasoned
 from passledger.plan import candidates
@@ -61,7 +61,8 @@ def observe(config: Config, suite: str, scope: list[str], check: bool) -> Observ
 
     Returns:
         A recording of every chosen Python test file of the suite, turned
-        into covers values: a proposal for a test file whose effective
+        into covers values, the globs its file discovery helpers announced
+        among them: a proposal for a test file whose effective
         inputs, its covers values or else its default rule, select every
         file and whose covers line gives no reason, or under a check whether a recorded read lies outside the
         inputs a test file declares; a test file whose recording proposes
@@ -95,11 +96,16 @@ def _result(proposer: Proposer, test: str, recording: Recording, check: bool) ->
     needs = proposer.inputs.of(test)
     requirements = proposer.requirements(recording.accesses, set(needs.own))
     if check:
-        outside = proposer.uncovered(requirements, needs)
-        fix = tuple(proposer.fix(needs, outside)) if outside else ()
-        return Result(test, {}, fix, tuple(rendered(reduced(outside))))
-    values = rendered(reduced(requirements)) or rendered({(path, False) for path in _imported(proposer.inputs, test)})
+        return _checked(proposer, test, requirements, recording.globs, needs)
+    values = proposer.proposal(requirements, recording.globs) or rendered({(path, False) for path in _imported(proposer.inputs, test)})
     return Result(test, {}, tuple(values if values else rendered({(test, False)})), ())
+
+
+def _checked(proposer: Proposer, test: str, requirements: set[Requirement], globs: tuple[str, ...], needs: Needs) -> Result:
+    outside = proposer.uncovered(requirements, needs)
+    loose = proposer.unheld(globs, needs)
+    fix = tuple(proposer.fix(needs, outside, loose)) if outside or loose else ()
+    return Result(test, {}, fix, tuple(sorted({*rendered(reduced(outside)), *loose})))
 
 
 def _imported(inputs: Inputs, test: str) -> set[str]:

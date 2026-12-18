@@ -16,6 +16,11 @@ READ_B = 'def test_read_b():\n    assert (ROOT / "data" / "b.yml").read_text()\n
 SPAWN = 'import subprocess\n\n\ndef test_spawn():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n'
 UNCONFIGURE_READ = 'import pathlib\n\n\ndef pytest_unconfigure(config):\n    assert (pathlib.Path(__file__).parents[1] / "data" / "b.yml").read_text()\n'
 EXIT_AFTER_CLEANUP = "import os\n\n\ndef pytest_configure(config):\n    config.add_cleanup(lambda: os._exit(3))\n"
+GLOB_WALK = (
+    'def test_walk():\n    sys.audit("passledger.glob", ("data/*.yml",))\n    try:\n'
+    '        assert os.listdir(ROOT / "data")\n    finally:\n        sys.audit("passledger.glob.end")\n'
+)
+GLOB_COVERS = {"same": "data/*.yml", "tree": "data/**", "unrelated": "data/a.yml"}
 FILES = {
     "data/a.yml": "a: 1\n",
     "data/b.yml": "b: 1\n",
@@ -59,6 +64,20 @@ class ObserveCommandTest(unittest.TestCase):
     def test_check_passes_once_the_fix_is_declared(self):
         write(self.repo.root / "tests/test_narrow_bad.py", ("data/a.yml", "data/b.yml"))
         self.assertEqual(self.repo.run("observe", "--suite", "unit", "--check", "tests/test_narrow_bad.py")[:2], (0, ""))
+
+
+class GlobCheckTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}))
+        files = {f"tests/test_{name}.py": f"# covers: {value}\n" + HEADER + GLOB_WALK for name, value in GLOB_COVERS.items()}
+        self.repo = Repo({"data/a.yml": "a: 1\n", "data/b.yml": "b: 1\n", **files}, CONFIG)
+        self.addCleanup(self.repo.close)
+
+    def test_check_fails_only_the_test_whose_inputs_hold_no_announced_glob(self):
+        code, out, _ = self.repo.run("observe", "--suite", "unit", "--check")
+        self.assertEqual(code, 1)
+        self.assertEqual(fixes(out), {"tests/test_unrelated.py": ["data/*.yml", "data/a.yml"]})
+        self.assertIn("reads outside its inputs: data/*.yml;", out)
 
 
 class OutsideTest(unittest.TestCase):

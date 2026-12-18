@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import itertools
 import posixpath
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import PurePosixPath
 
 from passledger.fingerprint import Inputs, Needs
@@ -15,6 +16,7 @@ EVERYTHING: Requirement = ("", True)
 READS = frozenset({"list", "read"})
 SURROGATES = re.compile(r"[\ud800-\udfff]")
 SPECIAL = re.compile(r"[*?\s\ud800-\udfff]")
+WILDCARD = re.compile(r"[*?]")
 
 
 class Proposer:
@@ -31,6 +33,7 @@ class Proposer:
         globals_ = inputs.config.global_inputs
         self._global = [matcher(value) for value in globals_]
         self._global_trees = [value[:-3] for value in globals_ if value.endswith("/**") and not _special(value[:-3])]
+        self._global_values = {_collapsed(value) for value in globals_}
         kinds = (self._kind(path) for recording in recordings for path in recording.accesses)
         missing = {real for kind, real, _ in kinds if kind == "missing"}
         self.ignored = ignored_paths(inputs.config.root, missing)
@@ -166,25 +169,66 @@ class Proposer:
             wide, is taken to hold only the files it matches today, since
             no finite sample of new paths proves it holds every one.
         """
-        config = self.inputs.config
-        files = {*needs.own, *self.inputs.matches(needs.patterns), *self.inputs.matches(config.global_inputs)}
-        values = {_collapsed(value) for value in (*needs.patterns, *config.global_inputs)}
+        files = {*needs.own, *self.inputs.matches(needs.patterns), *self.inputs.matches(self.inputs.config.global_inputs)}
+        values = self._values(needs)
         return {requirement for requirement in requirements if not _covered(requirement, files, values)}
 
-    def fix(self, needs: Needs, outside: set[Requirement]) -> list[str]:
+    def unheld(self, globs: Iterable[str], needs: Needs) -> set[str]:
+        """
+        Args:
+            globs: the globs a recording's file discovery helpers announced.
+            needs: the test file's declared inputs.
+
+        Returns:
+            The globs its declared and the global inputs do not hold: a glob
+            is held by the same value or by `**` or `<dir>/**` for the
+            directory before its first component holding a wildcard or one
+            above it; any other value is taken to hold less, as `uncovered`
+            takes it for a tree.
+        """
+        values = self._values(needs)
+        return {glob for glob in map(_collapsed, globs) if not _held(glob, values)}
+
+    def _values(self, needs: Needs) -> set[str]:
+        return {_collapsed(value) for value in needs.patterns} | self._global_values
+
+    def proposal(self, requirements: set[Requirement], globs: Iterable[str]) -> list[str]:
+        """
+        Args:
+            requirements: what a recording requires of a test file.
+            globs: the globs its file discovery helpers announced.
+
+        Returns:
+            The covers values of both, sorted: `**` alone once every file is
+            required, and a glob only where neither a proposed tree nor the
+            global inputs hold it, as `unheld` judges; a glob that matches no
+            file gives way to the `/**` of the nearest directory above its
+            first wildcard that holds a file, or `**`, since `lint` fails a
+            value matching nothing.
+        """
+        return _joined(rendered(reduced(requirements)), map(self._usable, globs), self._global_values)
+
+    def _usable(self, glob: str) -> str:
+        if self.inputs.matches((glob,)):
+            return glob
+        return _value(self._filled(_prefix(glob)), True)
+
+    def fix(self, needs: Needs, outside: set[Requirement], globs: set[str]) -> list[str]:
         """
         Args:
             needs: a test file's declared inputs.
             outside: the requirements they do not cover.
+            globs: the announced globs they do not hold.
 
         Returns:
-            The covers values of one directive that declares both, so it
-            replaces the test file's covers lines or its default rule.
+            The covers values of one directive that declares all three, so it
+            replaces the test file's covers lines or its default rule; a
+            glob that matches no file gives way as in `proposal`.
         """
         parsed = {value: _requirement(value) for value in needs.patterns}
         kept = {value for value, requirement in parsed.items() if requirement is None}
         merged = reduced({requirement for requirement in parsed.values() if requirement is not None} | outside)
-        return ["**"] if EVERYTHING in merged else sorted({*kept, *rendered(merged)})
+        return ["**"] if EVERYTHING in merged else _joined({*kept, *rendered(merged)}, map(self._usable, globs), set())
 
 
 def reduced(requirements: set[Requirement]) -> set[Requirement]:
@@ -216,6 +260,20 @@ def rendered(requirements: set[Requirement]) -> list[str]:
         escaped, since values split on whitespace and the file is UTF-8.
     """
     return sorted(_value(path, tree) for path, tree in requirements)
+
+
+def _joined(values: Collection[str], globs: Iterable[str], held: set[str]) -> list[str]:
+    known = {*values, *held}
+    joined = {*values, *(glob for glob in map(_collapsed, globs) if not _held(glob, known))}
+    return ["**"] if "**" in joined else sorted(joined)
+
+
+def _held(glob: str, values: set[str]) -> bool:
+    return glob in values or any(_value(base, True) in values for base in _ancestors(_prefix(glob)))
+
+
+def _prefix(glob: str) -> str:
+    return "/".join(itertools.takewhile(lambda part: not WILDCARD.search(part), glob.split("/")[:-1]))
 
 
 def _covered(requirement: Requirement, files: set[str], values: set[str]) -> bool:

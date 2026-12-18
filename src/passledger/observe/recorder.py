@@ -4,15 +4,17 @@ import functools
 import importlib.util
 import json
 import os
+import re
 import sys
 import threading
 from collections import Counter
 from collections.abc import Callable
 from types import FrameType
-from typing import Any
+from typing import Any, NamedTuple
 
 from passledger.observe.frames import Frames
 from passledger.observe.probes import allowed
+from passledger.patterns import REASON
 
 ROOT_ENV = "PASSLEDGER_OBSERVE_ROOT"
 REPORT_ENV = "PASSLEDGER_OBSERVE_REPORT"
@@ -23,11 +25,29 @@ SQLITE = frozenset({"sqlite3.connect", "sqlite3.connect/handle"})
 PROCESSES = frozenset(
     {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty", "os.startfile", "pty.spawn"}
 )
-EVENTS = frozenset({"open"}) | LISTINGS | SQLITE | PROCESSES
+GLOB = "passledger.glob"
+GLOB_END = "passledger.glob.end"
+SCOPES = frozenset({GLOB, GLOB_END})
+SCOPED = frozenset({"list", "stat"})
+EVENTS = frozenset({"open"}) | LISTINGS | SQLITE | PROCESSES | SCOPES
+UNWRITABLE = re.compile(r"[\s\ud800-\udfff]")
 IMPORT_FRAMES = ("<frozen importlib", "<frozen zipimport")
 DETAILS = 5
 LINK_HOPS = 40
 DETAIL_LENGTH = 300
+
+
+class Scope(NamedTuple):
+    """
+    Args:
+        globs: the globs a file discovery helper filters its walk by; empty
+            when it announced none it may, so its notes count as usual.
+        notes: the repository-relative paths listed or stat'ed while the
+            scope is innermost, each with its kind, held until it ends.
+    """
+
+    globs: tuple[str, ...]
+    notes: list[tuple[str, str]]
 
 
 class Recorder:
@@ -45,8 +65,10 @@ class Recorder:
         self.reasons: dict[str, list[str]] = {}
         self.ignored: Counter[str] = Counter()
         self.outcomes: Counter[str] = Counter()
+        self.globs: set[str] = set()
         self._local = threading.local()
         self._lock = threading.Lock()
+        self._stacks: list[list[Scope]] = []
         self._original: dict[str, Callable[..., Any]] = {name: getattr(os, name) for name in (*STATS, "open")}
 
     @classmethod
@@ -96,8 +118,44 @@ class Recorder:
         if relative is None:
             relative = self._entered(absolute)
         if relative is not None:
+            self._noted(relative, kind)
+
+    def _noted(self, relative: str, kind: str) -> None:
+        stack = getattr(self._local, "scopes", None)
+        if kind in SCOPED and stack and stack[-1].globs:
+            stack[-1].notes.append((relative, kind))
+            return
+        with self._lock:
+            self.accesses.setdefault(relative, set()).add(kind)
+
+    def _scopes(self) -> list[Scope]:
+        stack = getattr(self._local, "scopes", None)
+        if stack is None:
+            stack = self._local.scopes = []
             with self._lock:
-                self.accesses.setdefault(relative, set()).add(kind)
+                self._stacks.append(stack)
+        return stack
+
+    def _scope(self, event: str, args: tuple, frame: FrameType) -> None:
+        if event == GLOB:
+            self._scopes().append(Scope(self._announced(args[0] if args else None, frame), []))
+            return
+        stack = self._scopes()
+        if not stack:
+            self.flag("glob", f"{GLOB_END} without {GLOB} at {self.frames.location(frame)}")
+            return
+        with self._lock:
+            self.globs.update(stack.pop().globs)
+
+    def _announced(self, patterns: Any, frame: FrameType) -> tuple[str, ...]:
+        where = self.frames.location(frame)
+        if not isinstance(patterns, (tuple, list)) or not patterns:
+            self.flag("glob", f"no patterns {patterns!r} at {where}")
+            return ()
+        rejected = [pattern for pattern in patterns if not _glob(pattern)]
+        for pattern in rejected:
+            self.flag("glob", f"{pattern!r} at {where}")
+        return () if rejected else tuple(patterns)
 
     def _entered(self, absolute: str) -> str | None:
         pending = _steps(absolute)
@@ -146,6 +204,8 @@ class Recorder:
             self._open(args)
         elif event in LISTINGS:
             self._listing(args, frame)
+        elif event in SCOPES:
+            self._scope(event, args, frame)
         elif event in SQLITE:
             self.flag("sqlite", f"{event} at {self.frames.location(frame)}")
         else:
@@ -286,8 +346,11 @@ class Recorder:
         self._local.busy = True
         if "lxml" in sys.modules:
             self.flag("lxml", "lxml was loaded, whose reads no audit event shows")
+        for relative, kind in [note for stack in self._stacks for scope in stack for note in scope.notes]:
+            self.accesses.setdefault(relative, set()).add(kind)
         payload = {
             "accesses": {path: sorted(kinds) for path, kinds in sorted(self.accesses.items())},
+            "globs": sorted(self.globs),
             "reasons": self.reasons,
             "ignored": dict(self.ignored),
             "outcomes": dict(self.outcomes),
@@ -300,6 +363,12 @@ class Recorder:
 
 def _collapsed(path: str) -> str:
     return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+
+
+def _glob(pattern: Any) -> bool:
+    if not isinstance(pattern, str) or pattern in ("", REASON):
+        return False
+    return not pattern.startswith("re:") and not UNWRITABLE.search(pattern)
 
 
 def _steps(path: str) -> list[str]:
