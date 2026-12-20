@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from passledger.cli import main
+from passledger.gitfs import commit_blobs, commit_links, worktree_blobs, worktree_links
 
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
@@ -83,6 +84,20 @@ class Repo:
         self.git("add", "-A")
         self.git("commit", "-q", "--no-gpg-sign", "-m", message)
         return self.git("rev-parse", "HEAD")
+
+    def sides(self, base: str) -> dict[str, tuple]:
+        """
+        Args:
+            base: the commit of the base side.
+
+        Returns:
+            the `Tree` arguments of the worktree and of `base`, by side name.
+        """
+        worktree = worktree_blobs(self.root)
+        return {
+            "worktree": (worktree, worktree_links(self.root, worktree), self.root, True),
+            "base": (commit_blobs(self.root, base), commit_links(self.root, base), self.root, False),
+        }
 
     def run(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()

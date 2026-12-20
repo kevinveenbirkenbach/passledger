@@ -107,6 +107,16 @@ def _failing(by_file: dict, fingerprints: dict[str, str]) -> list[str]:
     return [fingerprint for fingerprint in failed if not fingerprint.startswith(ALWAYS)]
 
 
+def _write(config: Config, failing: list[str], rows: list, planned: float) -> tuple[int, int]:
+    ledger = Ledger(config.ledger)
+    try:
+        revoked = ledger.revoke(failing)
+        failed = ledger.failed_since((row[0] for row in rows), planned)
+        return revoked, ledger.record(row for row in rows if row[0] not in failed)
+    finally:
+        ledger.close()
+
+
 def _record(config: Config, args: argparse.Namespace) -> int:
     fingerprints = _plan_file(args.plan)
     planned = args.plan.stat()
@@ -119,13 +129,7 @@ def _record(config: Config, args: argparse.Namespace) -> int:
     always = {path for path, fingerprint in fingerprints.items() if fingerprint.startswith(ALWAYS)}
     changed = {path for path, fingerprint in fingerprints.items() if now.get(path) != fingerprint} - always
     rows = _passing(by_file, fingerprints, changed | always, args.suite)
-    ledger = Ledger(config.ledger)
-    try:
-        revoked = ledger.revoke(_failing(by_file, fingerprints))
-        failed = ledger.failed_since((row[0] for row in rows), planned.st_mtime)
-        written = ledger.record(row for row in rows if row[0] not in failed)
-    finally:
-        ledger.close()
+    revoked, written = _write(config, _failing(by_file, fingerprints), rows, planned.st_mtime)
     if changed:
         print(_shown(f"passledger: inputs changed since the plan, not recorded: {', '.join(sorted(changed))}"), file=sys.stderr)
     print(

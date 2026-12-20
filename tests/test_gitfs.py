@@ -5,7 +5,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from passledger.gitfs import HASH_BATCH, HASH_BYTES, Tree, batches, ignored_paths, toplevel, worktree_blobs
+from passledger.gitfs import (
+    HASH_BATCH,
+    HASH_BYTES,
+    Tree,
+    batches,
+    ignored_paths,
+    toplevel,
+    worktree_blobs,
+)
 from tests.repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
 
 LINKS = {

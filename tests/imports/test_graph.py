@@ -6,10 +6,6 @@ from passledger.config import load
 from passledger.fingerprint import Inputs
 from passledger.gitfs import (
     Tree,
-    commit_blobs,
-    commit_links,
-    worktree_blobs,
-    worktree_links,
 )
 from passledger.imports import ImportGraph
 from passledger.plan import candidates
@@ -454,12 +450,9 @@ class SharedGraphTest(unittest.TestCase):
             repo.write({"tests/test_new.py": "import src.util.extra\n", "src/calc.py": "import src.util.extra\n"})
             (repo.root / "src/legacy.py").unlink()
             config = load(repo.root)
-            worktree = worktree_blobs(repo.root)
+            sides = repo.sides(base)
+            worktree = sides["worktree"][0]
             tests = [test for test in candidates(config, "unit", set(worktree), []) if test.endswith(".py")]
-            sides = {
-                "worktree": (worktree, worktree_links(repo.root, worktree), repo.root, True),
-                "base": (commit_blobs(repo.root, base), commit_links(repo.root, base), repo.root, False),
-            }
             for name, side in sides.items():
                 with self.subTest(rooted=bool(rooted), side=name):
                     self.assertEqual(_cold(config, side, tests), _warm(config, side, tests))

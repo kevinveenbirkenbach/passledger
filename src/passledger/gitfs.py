@@ -339,23 +339,27 @@ class Tree:
                 return None, tuple(passed)
             if outside is not None:
                 outside, back, hop = self._outside(outside, part)
-                hops += hop
-                pending[:0] = back
-            elif part == ".." and done:
-                done.pop()
-            elif part == "..":
-                outside = list(self._real.parts[1:-1])
-            elif (here := "/".join([*done, part])) in self.links:
-                passed.append(here)
-                pending[:0] = _parts(self.links[here])
-                done, outside = self._rooted(here, done, outside)
-            elif (target := self._untracked_link(here)) is not None:
-                hops += 1
-                pending[:0] = _parts(target)
-                done, outside = ([], []) if target.startswith("/") else (done, outside)
             else:
-                done.append(part)
+                done, outside, back, hop = self._inside(done, part, passed)
+            hops += hop
+            pending[:0] = back
         return _reached(done, outside, len(passed) + hops), tuple(passed)
+
+    def _inside(
+        self, done: list[str], part: str, passed: list[str]
+    ) -> tuple[list[str], list[str] | None, list[str], int]:
+        if part == "..":
+            return (done[:-1], None, [], 0) if done else (done, list(self._real.parts[1:-1]), [], 0)
+        here = "/".join([*done, part])
+        if here in self.links:
+            passed.append(here)
+            target, hop = self.links[here], 0
+        elif (untracked := self._untracked_link(here)) is not None:
+            target, hop = untracked, 1
+        else:
+            return [*done, part], None, [], 0
+        rooted = target.startswith("/")
+        return ([] if rooted else done), ([] if rooted else None), _parts(target), hop
 
     def _is_dir(self, done: list[str], outside: list[str] | None) -> bool:
         if outside is None:
@@ -369,9 +373,6 @@ class Tree:
             return os.readlink(self.root / path)
         except OSError:
             return None
-
-    def _rooted(self, link: str, done: list[str], outside: list[str] | None) -> tuple[list[str], list[str] | None]:
-        return ([], []) if self.links[link].startswith("/") else (done, outside)
 
     def _outside(self, position: list[str], part: str) -> tuple[list[str] | None, list[str], int]:
         if part == "..":

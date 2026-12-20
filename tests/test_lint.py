@@ -76,9 +76,12 @@ class LintTest(unittest.TestCase):
             '$text = "no covers: here"',
             "*   covers: src/*.py",
         ]
+        self.assert_near_misses(lines, range(2, 15))
+
+    def assert_near_misses(self, lines, numbers):
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "\n".join(lines) + "\n"}, MIRROR)
-        self.assertEqual(code, 1)
-        self.assertEqual([line.split(": ", 1)[0] for line in out], [f"tests/test_a.py:{n}" for n in range(2, 15)])
+        found = [line.split(": ", 1)[0] for line in out]
+        self.assertEqual((code, found), (1, [f"tests/test_a.py:{n}" for n in numbers]))
 
     def test_a_phpunit_annotation_or_a_line_opting_out_is_no_near_miss(self):
         lines = [
@@ -89,9 +92,7 @@ class LintTest(unittest.TestCase):
             "- covers: y.yml  # nocheck: covers",
             "## covers: z.yml",
         ]
-        code, out = self.lint({"src/a.py": "", "tests/test_a.py": "\n".join(lines) + "\n"}, MIRROR)
-        self.assertEqual(code, 1)
-        self.assertEqual([line.split(": ", 1)[0] for line in out], ["tests/test_a.py:6"])
+        self.assert_near_misses(lines, [6])
 
     def test_a_python_root_holding_no_file_fails(self):
         config = MIRROR.replace('python-roots = ["."]', 'python-roots = [".", "src", "scr", "linked"]')
