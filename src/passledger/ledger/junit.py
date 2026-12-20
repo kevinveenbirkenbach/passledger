@@ -3,17 +3,54 @@ from __future__ import annotations
 import math
 import os
 import posixpath
+import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import dropwhile
 from pathlib import Path, PurePosixPath
 
-NOT_PASSED = {"failure", "error", "skipped"}
-FAILED = {"failure", "error"}
+FAILED = {"failure", "error", "flakyFailure", "flakyError", "rerunFailure", "rerunError"}
+NOT_PASSED = FAILED | {"skipped"}
 FAILED_COUNTERS = ("failures", "errors")
 SUITES = {"testsuite", "testsuites"}
+STATE_ATTRIBUTES = ("status", "result")
+PASSING_STATES = frozenset({"", "pass", "passed", "success", "succeeded", "ok", "run"})
+FAILED_STATES = frozenset({"fail", "failed", "failure", "error", "errored"})
 Placed = tuple[str, ET.Element, str]
+
+
+class _Refusing(ET.TreeBuilder):
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise ET.ParseError(f"declares the document type {name!r}, which no JUnit report needs")
+
+
+class _Classes:
+    """
+    Args:
+        known: the repository-relative test files of the run.
+    """
+
+    def __init__(self, known: list[str]) -> None:
+        self.planned = set(known)
+        self.index: dict[str, list[str]] = {}
+        for path in known:
+            self.index.setdefault(_dotted(path), []).append(path)
+        self.depth = max((dotted.count(".") + 1 for dotted in self.index), default=0)
+
+    def owners(self, case: ET.Element) -> list[str]:
+        """
+        Args:
+            case: a test case.
+
+        Returns:
+            The known files whose dotted path is its `classname` or a
+            dot-separated start of it, looked up per start, so a case costs
+            the depth of the deepest known file, not the number of files.
+        """
+        parts = case.get("classname", "").split(".", self.depth)
+        starts = (".".join(parts[:depth]) for depth in range(1, min(len(parts), self.depth) + 1))
+        return [path for start in starts for path in self.index.get(start, [])]
 
 
 @dataclass
@@ -31,14 +68,20 @@ def _dotted(path: str) -> str:
 def _relative(file: str, root: Path) -> str | None:
     path = Path(file)
     if path.is_absolute():
-        real = root.resolve()
-        pairs = [(path, root), (path, real), (Path(os.path.realpath(path)), real)]
-        inside = [(candidate, base) for candidate, base in pairs if candidate.is_relative_to(base)]
-        if not inside:
+        inside = _inside(path, root)
+        if inside is None:
             return None
-        candidate, base = inside[0]
-        file = candidate.relative_to(base).as_posix()
+        file = inside
     return posixpath.normpath(PurePosixPath(file).as_posix())
+
+
+def _inside(path: Path, root: Path) -> str | None:
+    real = root.resolve()
+    for base in (root, real):
+        if path.is_relative_to(base):
+            return path.relative_to(base).as_posix()
+    resolved = Path(os.path.realpath(path))
+    return resolved.relative_to(real).as_posix() if resolved.is_relative_to(real) else None
 
 
 def _misrooted(owner: str | None, planned: set[str]) -> bool:
@@ -55,16 +98,11 @@ def _file_owners(case: ET.Element, parents: dict[ET.Element, ET.Element], root: 
     return owners
 
 
-def _class_owners(case: ET.Element, known: list[str]) -> list[str]:
-    classname = case.get("classname", "")
-    return [p for p in known if classname == _dotted(p) or classname.startswith(_dotted(p) + ".")]
-
-
 def _place(
-    case: ET.Element, parents: dict[ET.Element, ET.Element], known: list[str], root: Path
+    case: ET.Element, parents: dict[ET.Element, ET.Element], classes: _Classes, root: Path
 ) -> tuple[str | None, bool]:
     owners = _file_owners(case, parents, root)
-    matches = _class_owners(case, known)
+    matches = classes.owners(case)
     by_class = max(matches, key=len) if matches else None
     ambiguous = len(matches) > 1
     if not owners:
@@ -101,7 +139,12 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         known file no case names included, as for a collection error, and so
         does a case of a runner rooted below the repository root, whose
         relative `file` above the root names a known file after its leading
-        `..`.
+        `..`. A rerun failure or error of Surefire, `flakyFailure`,
+        `flakyError`, `rerunFailure` or `rerunError`, counts as a failure,
+        and so does a `status` or `result` attribute naming one; any other
+        value of either attribute than one that names a pass or a run takes
+        the pass as a skip does. A report declaring a document type is no
+        JUnit XML, so no entity it declares is ever expanded.
     """
     by_file: dict[str, FileResult] = {}
     placed: list[Placed] = []
@@ -115,7 +158,7 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
             total.passed = total.passed and result.passed
             total.failed = total.failed or result.failed
             total.cases += result.cases
-            total.duration += result.duration
+            total.duration = _sum(total.duration, result.duration)
     _fail_shared_classnames(by_file, placed)
     for path in known if unowned else ():
         result = by_file.setdefault(path, FileResult())
@@ -125,29 +168,29 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
 
 def _report(report: Path, known: list[str], root: Path) -> tuple[dict[str, FileResult], list[Placed], bool]:
     try:
-        tree = ET.parse(report)
+        tree = ET.parse(report, ET.XMLParser(target=_Refusing()))
     except (ET.ParseError, LookupError, ValueError) as exc:
         raise ET.ParseError(f"{report} is no JUnit XML: {exc}") from exc
-    by_file, placed, orphan_failure = _cases(tree, known, root)
-    return by_file, placed, orphan_failure or any(_failed_suite(suite) for suite in tree.iter() if suite.tag in SUITES)
+    by_file, placed, orphan_failure = _cases(tree, _Classes(known), root)
+    return by_file, placed, orphan_failure or _failed_suites(tree)
 
 
-def _cases(tree: ET.ElementTree, known: list[str], root: Path) -> tuple[dict[str, FileResult], list[Placed], bool]:
+def _cases(tree: ET.ElementTree, classes: _Classes, root: Path) -> tuple[dict[str, FileResult], list[Placed], bool]:
     parents = {child: parent for parent in tree.iter() for child in parent}
-    planned = set(known)
+    planned = classes.planned
     by_file: dict[str, FileResult] = {}
     placed: list[Placed] = []
     orphan_failure = False
     for case in tree.iter("testcase"):
         outcome = _outcome(case)
-        owner, split = _place(case, parents, known, root)
+        owner, split = _place(case, parents, classes, root)
         stray = split or owner not in planned
         orphan_failure |= _orphan(owner, planned, stray, outcome)
         if owner in planned:
             placed.append((owner, case, outcome))
             _tally(by_file.setdefault(owner, FileResult()), case, outcome)
         if stray and outcome == "skipped":
-            for other in _named_by(case, parents, known, root):
+            for other in _named_by(case, parents, classes, root):
                 by_file.setdefault(other, FileResult()).passed = False
     return by_file, placed, orphan_failure
 
@@ -158,20 +201,25 @@ def _orphan(owner: str | None, planned: set[str], stray: bool, outcome: str) -> 
 
 def _tally(result: FileResult, case: ET.Element, outcome: str) -> None:
     result.cases += 1
-    result.duration += _duration(case)
+    result.duration = _sum(result.duration, _duration(case))
     result.passed = result.passed and outcome == "passed"
     result.failed = result.failed or outcome == "failed"
 
 
-def _named_by(case: ET.Element, parents: dict[ET.Element, ET.Element], known: list[str], root: Path) -> set[str]:
-    return (set(_file_owners(case, parents, root)) | set(_class_owners(case, known))) & set(known)
+def _sum(total: float, more: float) -> float:
+    return min(total + more, sys.float_info.max)
+
+
+def _named_by(case: ET.Element, parents: dict[ET.Element, ET.Element], classes: _Classes, root: Path) -> set[str]:
+    return (set(_file_owners(case, parents, root)) | set(classes.owners(case))) & classes.planned
 
 
 def _outcome(case: ET.Element) -> str:
     tags = {child.tag for child in case}
-    if tags & FAILED:
+    states = {(case.get(name) or "").strip().lower() for name in STATE_ATTRIBUTES}
+    if tags & FAILED or states & FAILED_STATES:
         return "failed"
-    return "skipped" if tags & NOT_PASSED else "passed"
+    return "skipped" if tags & NOT_PASSED or not states <= PASSING_STATES else "passed"
 
 
 def _fail_shared_classnames(by_file: dict[str, FileResult], placed: list[Placed]) -> None:
@@ -185,12 +233,20 @@ def _fail_shared_classnames(by_file: dict[str, FileResult], placed: list[Placed]
             by_file[owner].failed = by_file[owner].failed or outcome == "failed"
 
 
-def _failed_suite(suite: ET.Element) -> bool:
+def _failed_suites(tree: ET.ElementTree) -> bool:
+    failing: dict[ET.Element, int] = {}
+    for node in reversed(list(tree.iter())):
+        own = sum(child.tag in FAILED for child in node) if node.tag == "testcase" else 0
+        failing[node] = own + sum(failing[child] for child in node)
+        if node.tag in SUITES and _failed_suite(node, failing[node]):
+            return True
+    return False
+
+
+def _failed_suite(suite: ET.Element, failing: int) -> bool:
     if any(child.tag in FAILED for child in suite):
         return True
-    counted = sum(_count(suite.get(name)) for name in FAILED_COUNTERS)
-    failing = sum(1 for case in suite.iter("testcase") for child in case if child.tag in FAILED)
-    return counted > failing
+    return sum(_count(suite.get(name)) for name in FAILED_COUNTERS) > failing
 
 
 def _count(value: str | None) -> int:

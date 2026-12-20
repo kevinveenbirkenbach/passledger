@@ -1,3 +1,4 @@
+import codecs
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +20,7 @@ SOURCE = """<?php
 // covers: re:^a/.*/
 $text = "no covers: here";
 """
+SEPARATORS = ("\N{LINE SEPARATOR}", "\N{PARAGRAPH SEPARATOR}", "\x85", "\x0b", "\x0c", "\x1c")
 
 
 class GlobTest(unittest.TestCase):
@@ -97,11 +99,25 @@ class DeclaredTest(unittest.TestCase):
     def test_a_byte_order_mark_never_hides_a_directive(self):
         text = "# covers: data/a.yml\n"
         encoded = {"utf-8-sig": text.encode("utf-8-sig"), "utf-16": text.encode("utf-16"), "utf-32": text.encode("utf-32")}
+        marks = {
+            "utf-16-be": codecs.BOM_UTF16_BE,
+            "utf-16-le": codecs.BOM_UTF16_LE,
+            "utf-32-be": codecs.BOM_UTF32_BE,
+            "utf-32-le": codecs.BOM_UTF32_LE,
+        }
+        encoded |= {name: mark + text.encode(name) for name, mark in marks.items()}
         for name, data in encoded.items():
             with self.subTest(encoding=name), tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "test_x.py"
                 path.write_bytes(data)
                 self.assertEqual(declared(path), ["data/a.yml"])
+
+    def test_only_a_newline_or_carriage_return_starts_a_line(self):
+        for separator in SEPARATORS:
+            with self.subTest(separator=hex(ord(separator))), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "test_x.py"
+                path.write_text(f"X = 1{separator}# covers: data/a.yml\r# covers: data/b.yml\r\n", encoding="utf-8")
+                self.assertEqual(declared(path), ["data/b.yml"])
 
     def test_missing_file_declares_nothing(self):
         self.assertEqual(declared(Path("/nonexistent/test_x.py")), [])

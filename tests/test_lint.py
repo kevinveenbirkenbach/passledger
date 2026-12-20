@@ -80,6 +80,29 @@ class LintTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual([line.split(": ", 1)[0] for line in out], [f"tests/test_a.py:{n}" for n in range(2, 15)])
 
+    def test_a_phpunit_annotation_or_a_line_opting_out_is_no_near_miss(self):
+        lines = [
+            "# covers: src/*.py",
+            " * @covers ::add",
+            " * @covers \\App\\Calc::add",
+            "{covers: 'x.yml'}  // nocheck: covers",
+            "- covers: y.yml  # nocheck: covers",
+            "## covers: z.yml",
+        ]
+        code, out = self.lint({"src/a.py": "", "tests/test_a.py": "\n".join(lines) + "\n"}, MIRROR)
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(": ", 1)[0] for line in out], ["tests/test_a.py:6"])
+
+    def test_a_python_root_holding_no_file_fails(self):
+        config = MIRROR.replace('python-roots = ["."]', 'python-roots = [".", "src", "scr", "linked"]')
+        repo = Repo({"src/a.py": "", "tests/test_a.py": ""}, config)
+        self.addCleanup(repo.close)
+        (repo.root / "linked").symlink_to("src")
+        repo.commit("linked root")
+        code, out, _ = repo.run("lint")
+        expected = ["pyproject.toml: python-roots entry scr holds no file; fix the entry"]
+        self.assertEqual((code, out.splitlines()), (1, expected))
+
     def test_covers_naming_only_the_test_itself_fails(self):
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "# covers: tests/test_a.py\n"}, MIRROR)
         self.assertEqual(code, 1)

@@ -18,6 +18,9 @@ GIT_ENV = {
     "GIT_COMMITTER_NAME": "passledger",
     "GIT_COMMITTER_EMAIL": "passledger@example.invalid",
 }
+LOCAL_GIT_ENV = frozenset(
+    subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True).stdout.split()
+)
 
 CONFIG = """
 [tool.passledger]
@@ -66,9 +69,9 @@ class Repo:
         self._tmp.cleanup()
 
     def git(self, *args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=self.root, env={**os.environ, **GIT_ENV}, capture_output=True, text=True, check=True
-        ).stdout.strip()
+        env = {key: value for key, value in os.environ.items() if key not in LOCAL_GIT_ENV} | GIT_ENV
+        done = subprocess.run(["git", *args], cwd=self.root, env=env, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
 
     def write(self, files: dict[str, str]) -> None:
         for path, text in files.items():

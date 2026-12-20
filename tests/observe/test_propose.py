@@ -165,7 +165,8 @@ class ProposerTest(unittest.TestCase):
 
     def test_a_glob_is_held_by_itself_or_a_tree_above_its_first_wildcard(self):
         proposer, _ = self.proposer({})
-        held = (("data/*.yml",), ("data/**",), ("**",), ("data/**/**",), ("data/*.yml", "lib/a.py"))
+        held = (("data/*.yml",), ("data/**",), ("**",), ("data/**/**",), ("**/**",), ("**/**/**",))
+        held += (("data/*.yml", "lib/a.py"),)
         loose = (("data/a.yml",), ("data/*",), ("data/nested/**",), ("re:\\Adata/.*\\.yml\\Z",), ("lib/a.py",))
         cases = [(patterns, set()) for patterns in held] + [(patterns, {"data/*.yml"}) for patterns in loose]
         for patterns, expected in cases:
@@ -197,6 +198,7 @@ class ProposerTest(unittest.TestCase):
         self.assertEqual(proposer.fix(needs, set(), {"data/*.yml"}), ["data/*.yml", "data/a.yml"])
         self.assertEqual(proposer.fix(needs, {("data", True)}, {"data/*.yml"}), ["data/**"])
         self.assertEqual(proposer.fix(needs, {EVERYTHING}, {"data/*.yml"}), ["**"])
+        self.assertEqual(proposer.fix(Needs(("**/**",), ("tests/test_x.py",), True), {("data", True)}, set()), ["**"])
 
     def test_a_tree_is_covered_only_by_a_value_naming_it_or_an_ancestor_as_a_whole_tree(self):
         proposer, _ = self.proposer({})
@@ -205,6 +207,7 @@ class ProposerTest(unittest.TestCase):
             ("data/nested", ("data/**",)),
             ("data/nested", ("**",)),
             ("data/nested", ("data/**/**",)),
+            ("data/nested", ("**/**",)),
             ("my dir", tuple(rendered({("my dir", True)}))),
         )
         partial = (

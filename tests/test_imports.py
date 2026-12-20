@@ -399,6 +399,31 @@ class ImportGraphTest(unittest.TestCase):
                 for path in others:
                     self.assertNotIn(path, closure)
 
+    def test_a_debug_build_extension_module_counts_for_its_module(self):
+        stored = ["dbg/fast_d.cp312-win_amd64.pyd", "dbg/slow_d.pyd"]
+        (self.root / "dbg").mkdir()
+        (self.root / "dbg/test_d.py").write_text("import fast\nimport slow\nimport built\n", encoding="utf-8")
+        (self.root / "dbg/built_d.pyd").write_bytes(b"")
+        tree = Tree(dict.fromkeys(["dbg/test_d.py", *stored], "blob"), {}, self.root, True)
+        graph = ImportGraph(self.root, tree, (".",))
+        closure = graph.closure("dbg/test_d.py", "dbg/test_d.py")
+        self.assertLessEqual({*stored, "dbg/built_d.pyd"}, closure)
+        self.assertLessEqual({*stored, "dbg/built_d.pyd"}, graph.unparsed)
+
+    def test_setting_or_deleting_an_import_path_through_a_dunder_method_is_unparsed(self):
+        sources = {
+            "dunder/set.py": "import sys\nsys.__setattr__('pa' + 'th', ['scripts'])\n",
+            "dunder/unset.py": "import site\nsite.__delattr__('ENABLE_' + 'USER_SITE')\n",
+        }
+        (self.root / "dunder").mkdir()
+        for path, text in sources.items():
+            (self.root / path).write_text(text, encoding="utf-8")
+        graph = ImportGraph(self.root, Tree(dict.fromkeys(sources, "blob"), {}, self.root, True), (".",))
+        for path in sources:
+            with self.subTest(path):
+                graph.closure(path, path)
+                self.assertIn(path, graph.unparsed)
+
     def test_root_package_leaves_every_file_unparsed(self):
         files = dict.fromkeys(["__init__.py", "plugged.py", "pkg/__init__.py", "pkg/d.py"], "blob")
         graph = ImportGraph(self.root, Tree(files, {}, self.root, True), (".",))

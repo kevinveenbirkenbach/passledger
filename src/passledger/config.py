@@ -97,6 +97,7 @@ class Config:
     salt_env: tuple[str, ...]
     relative_env: tuple[tuple[str, str], ...]
     python_roots: tuple[str, ...]
+    declared_roots: tuple[str, ...]
     base: str | None
     base_proof: str | None
     exempt: re.Pattern[str] | None
@@ -176,7 +177,8 @@ def _rules(table: dict, kind: str, pattern_key: str, templates_key: str) -> tupl
 
 def _ledger(table: dict, root: Path) -> Path:
     path = _ledger_path(table, root)
-    if inside(root, path) and not _ignored_ledger(root, path.resolve().relative_to(root.resolve()).as_posix()):
+    relative = within(root, path)
+    if relative is not None and not _ignored_ledger(root, relative):
         raise ConfigError(f"the ledger {path} lies inside the repository, so it must be a path git ignores, with its -wal, -shm and -journal files")
     return path
 
@@ -186,7 +188,9 @@ def _ledger_path(table: dict, root: Path) -> Path:
         return root / os.environ[LEDGER_ENV]
     if configured := _text(table, "ledger"):
         return root / configured
-    cache = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    cache = os.environ.get("XDG_CACHE_HOME")
+    if not cache or not os.path.isabs(cache):
+        cache = str(Path.home() / ".cache")
     return Path(cache) / "passledger" / "ledger.sqlite3"
 
 
@@ -226,7 +230,32 @@ def inside(root: Path, path: Path) -> bool:
     Returns:
         Whether the file it reaches lies inside the repository.
     """
-    return path.resolve().is_relative_to(root.resolve())
+    return within(root, path) is not None
+
+
+def within(root: Path, path: Path) -> str | None:
+    """
+    Args:
+        root: the repository root.
+        path: a path, possibly through symbolic links.
+
+    Returns:
+        The repository-relative path of the file it reaches, or None when it
+        lies outside the repository; a directory on the way that is the
+        root's own directory under another spelling, such as another case on
+        a case-insensitive filesystem, counts as the root.
+    """
+    real, base = path.resolve(), root.resolve()
+    if real.is_relative_to(base):
+        return real.relative_to(base).as_posix()
+    return next((real.relative_to(parent).as_posix() for parent in real.parents if _same(parent, base)), None)
+
+
+def _same(one: Path, other: Path) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
 
 
 def _relative(root: Path, text: str) -> str | None:
@@ -299,8 +328,12 @@ def load(root: Path) -> Config:
     try:
         document = _document(root)
         return _config(root, document.get("tool", {}).get("passledger", {}), _pytest_paths(document))
+    except ConfigError:
+        raise
     except (AttributeError, TypeError) as exc:
         raise ConfigError(f"[tool.passledger] holds a value of the wrong type: {exc}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise ConfigError(f"[tool.passledger] holds a value passledger cannot use: {exc}") from exc
 
 
 def _config(root: Path, table: dict, pytest_paths: tuple[str, ...]) -> Config:
@@ -315,6 +348,7 @@ def _config(root: Path, table: dict, pytest_paths: tuple[str, ...]) -> Config:
         salt_env=_strings(table, "salt-env"),
         relative_env=_relative_env(root),
         python_roots=_python_roots(table, root, pytest_paths),
+        declared_roots=_strings(table, "python-roots"),
         base=_base(table),
         base_proof=_text(table, "base-proof"),
         exempt=_pattern(table, "exempt"),

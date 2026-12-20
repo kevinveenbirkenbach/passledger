@@ -49,6 +49,30 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(data[:3], b"\xef\xbb\xbf")
         self.assertEqual(declared(path), ["data/a.yml"])
 
+    def test_the_file_is_replaced_whole_with_its_mode_and_no_leftover(self):
+        path = self.file(b"import os\n")
+        path.chmod(0o750)
+        held = path.open("rb")
+        self.addCleanup(held.close)
+        write(path, ("data/a.yml",))
+        self.assertEqual(held.read(), b"import os\n")
+        left = sorted(entry.name for entry in path.parent.iterdir())
+        self.assertEqual((path.stat().st_mode & 0o777, left), (0o750, ["test_x.py"]))
+        self.assertEqual(declared(path), ["data/a.yml"])
+
+    def test_a_linked_test_file_keeps_its_link_and_its_target_takes_the_line(self):
+        target = self.file(b"import os\n")
+        link = target.parent / "test_link.py"
+        link.symlink_to(target.name)
+        write(link, ("data/a.yml",))
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(declared(target), ["data/a.yml"])
+
+    def test_a_form_feed_or_line_separator_inside_a_line_keeps_the_line_whole(self):
+        source = "X = '\x0c# covers: keep'\nY = '\N{LINE SEPARATOR}# covers: keep'\n".encode()
+        path = self.written(source, ("data/a.yml",))
+        self.assertEqual(path.read_bytes(), b"# covers: data/a.yml\n" + source)
+
     def test_a_file_that_is_no_utf8_is_refused_untouched(self):
         path = self.file(b"X = '\xff'\n")
         with self.assertRaises(ConfigError):

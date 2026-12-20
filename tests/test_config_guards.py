@@ -1,12 +1,19 @@
+import contextlib
+import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from passledger.cli import main
+from passledger.config import load
+from passledger.ledger import Ledger
 from tests.repo import ALL, CONFIG, FILES, Repo
 
 
@@ -127,6 +134,97 @@ class ConfigGuardTest(unittest.TestCase):
         code, _, err = repo.run("select", "--suite", "unit")
         self.assertEqual(code, 2)
         self.assertIn("must be a git ref", err)
+
+    def test_a_null_byte_in_a_python_root_or_a_base_proof_exits_2(self):
+        proof = '[tool.passledger]\nbase = "main"\nbase-proof = "tr\\u0000ue"\n'
+        configs = {
+            "python-roots": CONFIG.replace('python-roots = ["."]', 'python-roots = ["sr\\u0000c"]'),
+            "pythonpath": CONFIG + '\n[tool.pytest.ini_options]\npythonpath = ["sr\\u0000c"]\n',
+            "base-proof": CONFIG.replace("[tool.passledger]\n", proof, 1),
+        }
+        for name, config in configs.items():
+            with self.subTest(name):
+                repo = Repo(FILES, config)
+                self.addCleanup(repo.close)
+                code, _, err = repo.run("select", "--suite", "unit")
+                self.assertEqual(code, 2, err)
+
+    def test_a_suite_name_is_escaped_in_the_summaries(self):
+        config = CONFIG.replace('name = "unit"', 'name = "u\\u001b[2Jnit"')
+        repo = Repo(FILES, config)
+        self.addCleanup(repo.close)
+        plan = repo.root / "build" / "plan.json"
+        selected = repo.run("select", "--suite", "u\x1b[2Jnit", "--plan", str(plan))
+        report = repo.junit("unit.xml", dict.fromkeys(ALL, True))
+        recorded = repo.run("record", "--suite", "u\x1b[2Jnit", "--plan", str(plan), str(report))
+        for code, _, err in (selected, recorded):
+            self.assertEqual(code, 0, err)
+            self.assertIn("u\\x1b[2Jnit", err)
+            self.assertNotIn("\x1b", err)
+
+    def test_a_selected_path_pytest_would_read_as_a_node_id_exits_2(self):
+        repo = Repo(FILES | {"tests/test_a::b.py": ""}, CONFIG)
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("tests/test_a::b.py", err)
+
+    def test_a_plan_nested_too_deep_exits_2(self):
+        repo = Repo(FILES, CONFIG)
+        self.addCleanup(repo.close)
+        repo.write({"build/plan.json": "[" * 100000 + "]" * 100000})
+        report = repo.junit("unit.xml", dict.fromkeys(ALL, True))
+        plan = repo.root / "build" / "plan.json"
+        code, _, err = repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(code, 2)
+        self.assertIn("is no plan", err)
+
+    def test_a_ledger_inside_the_repository_under_another_spelling_must_be_ignored(self):
+        repo = Repo(FILES, CONFIG)
+        self.addCleanup(repo.close)
+        spelled = str(repo.root.resolve()).upper()
+
+        def same(one, other):
+            return os.fspath(one).lower() == os.fspath(other).lower()
+
+        with mock.patch.dict(os.environ, {"PASSLEDGER_DB": f"{spelled}/ledger.sqlite3"}):
+            with mock.patch("os.path.samefile", same):
+                code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("must be a path git ignores", err)
+
+    def test_an_age_too_long_to_count_is_refused(self):
+        repo = Repo(FILES, CONFIG)
+        self.addCleanup(repo.close)
+        with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()) as err:
+            main(["-C", str(repo.root), "prune", "--older-than", "9" * 400 + "d"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("longer than any age", err.getvalue())
+
+    def test_a_failure_marked_after_the_plan_keeps_a_pass_from_being_recorded(self):
+        repo = Repo(FILES, CONFIG)
+        self.addCleanup(repo.close)
+        plan = repo.root / "build" / "plan.json"
+        repo.select("--plan", str(plan))
+        fingerprint = json.loads(plan.read_text(encoding="utf-8"))["tests/test_calc.py"]
+        ledger = Ledger(repo.root / ".ledger" / "ledger.sqlite3")
+        ledger.revoke([fingerprint])
+        ledger.close()
+        earlier = time.time() - 60
+        os.utime(plan, (earlier, earlier))
+        report = repo.junit("unit.xml", dict.fromkeys(ALL, True))
+        code, _, err = repo.run("record", "--suite", "unit", "--plan", str(plan), str(report))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(repo.select(), ["tests/test_calc.py"])
+
+    def test_a_relative_cache_home_is_ignored(self):
+        repo = Repo(FILES, CONFIG.replace('ledger = ".ledger/ledger.sqlite3"\n', ""))
+        self.addCleanup(repo.close)
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "relative/cache"}):
+            os.environ.pop("PASSLEDGER_DB", None)
+            ledger = load(repo.root).ledger
+        self.assertTrue(ledger.is_absolute())
+        self.assertEqual(ledger, Path.home() / ".cache" / "passledger" / "ledger.sqlite3")
 
     def test_base_proof_that_is_no_string_exits_2(self):
         config = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "main"\nbase-proof = ["true"]\n', 1)

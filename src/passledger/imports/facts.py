@@ -20,7 +20,7 @@ PACKAGE_PATH = "__path__"
 PACKAGE_PATH_READERS = {"iter_modules"}
 BINDING_NODES = (ast.Name, ast.arg, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal)
 PATH_MODULES = {"sys", "site"}
-PATH_ATTRIBUTES = {"path", "__dict__", "__getattribute__", "main", "venv"}
+PATH_ATTRIBUTES = {"path", "__dict__", "__getattribute__", "__setattr__", "__delattr__", "main", "venv"}
 Walked = list[tuple[ast.AST, list[str]]]
 
 

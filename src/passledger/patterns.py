@@ -11,7 +11,9 @@ from passledger.config import ConfigError
 
 DIRECTIVE = re.compile(r"^\s*(#|//|--|;|/?\*|\{#|<!--)\s*covers:\s*(\S.*)")
 CLOSERS = {"*": "*/", "/*": "*/", "{#": "#}", "<!--": "-->"}
-NEAR_MISS = re.compile(r"^\s*[^\w\s'\"][^\w'\"]*?covers?\s*[:：]", re.IGNORECASE)
+NEAR_MISS = re.compile(r"^\s*[^\w\s'\"][^\w'\"]*?covers?\s*[:：](?![:：])", re.IGNORECASE)
+NOT_A_DIRECTIVE = re.compile(r"nocheck:\s*covers\b")
+LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
 REASON = "reason:"
 
 
@@ -170,9 +172,16 @@ def misspelled(path: Path) -> list[int]:
         `cover` or `covers` and an ASCII or full-width colon in any case and
         spacing, such as `## covers:`, `// @covers:`, `# - cover:`,
         `# covers :`, a `# covers:` without a value or one whose first word
-        is `reason:`, but declare no value `declared` reads.
+        is `reason:`, but declare no value `declared` reads; a colon doubled
+        as in PHPUnit's `@covers ::method` names no directive, and a line
+        holding `nocheck: covers`, such as a YAML or JavaScript fixture's
+        `covers:` key, is never named.
     """
-    return [number for number, line in enumerate(_lines(path), 1) if NEAR_MISS.match(line) and not _declares(line)]
+    return [
+        number
+        for number, line in enumerate(_lines(path), 1)
+        if NEAR_MISS.match(line) and not _declares(line) and not NOT_A_DIRECTIVE.search(line)
+    ]
 
 
 def _declares(line: str) -> bool:
@@ -197,8 +206,21 @@ def text(path: Path) -> str:
     return data.decode(_encoding(data), errors="replace")
 
 
+def lines(text: str) -> list[str]:
+    """
+    Args:
+        text: the text of a file.
+
+    Returns:
+        Its lines with their line ends, split only at `\\n`, `\\r\\n` and
+        `\\r`, as Python reads source lines, never at a form feed, a vertical
+        tab, NEL or a Unicode line or paragraph separator.
+    """
+    return LINE.findall(text)
+
+
 def _lines(path: Path) -> list[str]:
-    return text(path).splitlines()
+    return [line.rstrip("\r\n") for line in lines(text(path))]
 
 
 def _encoding(data: bytes) -> str:

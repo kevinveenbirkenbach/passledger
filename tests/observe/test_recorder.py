@@ -73,6 +73,12 @@ BODIES = {
     "linked_init": "import pkg.leaf\n\n\ndef test_linked_init():\n    assert pkg.leaf.VALUE\n",
     "linked_suffix": "import mod\n\n\ndef test_linked_suffix():\n    assert mod.VALUE\n",
     "process": 'import subprocess\n\n\ndef test_process():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n',
+    "pool": (
+        "import concurrent.futures\nimport multiprocessing\n\n\ndef test_pool():\n"
+        '    context = multiprocessing.get_context("spawn")\n'
+        "    with concurrent.futures.ProcessPoolExecutor(1, mp_context=context) as pool:\n"
+        "        assert pool.submit(abs, -1).result() == 1\n"
+    ),
     "sqlite": 'import sqlite3\n\n\ndef test_sqlite():\n    sqlite3.connect(":memory:").close()\n',
     "ctypes": "import ctypes\n\n\ndef test_ctypes():\n    assert ctypes.CDLL(None)\n",
     "lxml": "import lxml\n\n\ndef test_lxml():\n    assert lxml\n",
@@ -227,6 +233,7 @@ class RecorderTest(unittest.TestCase):
     def test_each_unrecordable_class_is_reported(self):
         classes = {
             "process": "process",
+            "pool": "process",
             "sqlite": "sqlite",
             "ctypes": "ctypes",
             "lxml": "lxml",

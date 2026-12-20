@@ -5,6 +5,7 @@ import hashlib
 import os
 import stat
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -15,7 +16,11 @@ GITLINK = "160000"
 UNBORN = "unborn"
 SYMLINK_DEPTH = 40
 HASH_BATCH = 500
+HASH_BYTES = 65536
 CONFIG_ENVIRONMENT = frozenset({"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"})
+READING_ENVIRONMENT = frozenset(
+    {"GIT_ATTR_SOURCE", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"}
+)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -30,11 +35,13 @@ def environment(root: Path) -> dict[str, str]:
     Returns:
         The process environment without the repository-local variables
         `git rev-parse --local-env-vars` lists, such as the `GIT_DIR` and
-        `GIT_INDEX_FILE` a git hook passes on, but with the configuration
-        `git -c` and `GIT_CONFIG_COUNT` pass, as git keeps it when it
-        enters another repository.
+        `GIT_INDEX_FILE` a git hook passes on, and without `GIT_ATTR_SOURCE`
+        and the `GIT_*_PATHSPECS` variables, which change how git converts
+        a blob or reads a path, but with the configuration `git -c` and
+        `GIT_CONFIG_COUNT` pass, as git keeps it when it enters another
+        repository.
     """
-    local = _local_names(root)
+    local = _local_names(root) | READING_ENVIRONMENT
     return {key: value for key, value in os.environ.items() if key not in local}
 
 
@@ -90,7 +97,7 @@ def ignored_paths(root: Path, paths: set[str]) -> set[str]:
 
 
 def toplevel(start: Path) -> Path:
-    return Path(_git(start, "rev-parse", "--show-toplevel").strip())
+    return Path(_git(start, "rev-parse", "--show-toplevel").removesuffix("\n"))
 
 
 def worktree_blobs(root: Path) -> dict[str, str]:
@@ -116,9 +123,10 @@ def worktree_blobs(root: Path) -> dict[str, str]:
         variables `git rev-parse --local-env-vars` lists, such as the
         `GIT_INDEX_FILE` and `GIT_DIR` a git hook passes on, so the
         repository is always the one at `root`, and a nested HEAD is never
-        read from a repository above it; unborn means HEAD
-        names a branch that does not exist; any other HEAD git fails to
-        read raises CalledProcessError.
+        read from a repository above it, since git reads it with `GIT_DIR`
+        set to its `.git`; unborn means HEAD names a branch that does not
+        exist; any other HEAD git fails to read raises CalledProcessError
+        whose stderr names the nested repository and git's reason.
     """
     blobs = {}
     for entry in _z(_git(root, "ls-files", "-s", "-z")):
@@ -144,14 +152,17 @@ def _heads(root: Path, repositories: list[str]) -> dict[str, str]:
 
 
 def _head(repository: Path, env: dict[str, str]) -> str:
-    bounded = {**env, "GIT_CEILING_DIRECTORIES": os.fspath(repository.parent)}
-    commit = _quiet(repository, bounded, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+    own = {**env, "GIT_DIR": os.fspath(repository / ".git")}
+    commit = _quiet(repository, own, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
     if commit.returncode == 0:
         return os.fsdecode(commit.stdout).strip()
-    branch = _quiet(repository, bounded, "symbolic-ref", "-q", "HEAD")
-    if branch.returncode == 0 and _quiet(repository, bounded, "show-ref", "--exists", os.fsdecode(branch.stdout).strip()).returncode == 2:
+    branch = _quiet(repository, own, "symbolic-ref", "-q", "HEAD")
+    name = os.fsdecode(branch.stdout).strip()
+    if branch.returncode == 0 and _quiet(repository, own, "show-ref", "--exists", name).returncode == 2:
         return UNBORN
-    raise subprocess.CalledProcessError(commit.returncode, commit.args, commit.stdout, commit.stderr)
+    failed = _quiet(repository, own, "rev-parse", "--verify", "HEAD^{commit}")
+    reason = f"{os.fspath(repository)}: {os.fsdecode(failed.stderr).strip()}"
+    raise subprocess.CalledProcessError(commit.returncode, failed.args, failed.stdout, reason)
 
 
 def _quiet(repository: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -171,8 +182,30 @@ def _on_disk(root: Path, paths: list[str]) -> dict[str, str]:
 
 
 def _hashes(root: Path, files: list[str]) -> list[str]:
-    batches = (files[start : start + HASH_BATCH] for start in range(0, len(files), HASH_BATCH))
-    return [blob for batch in batches for blob in _git(root, "hash-object", "--", *batch).split()]
+    return [blob for batch in batches(files) for blob in _git(root, "hash-object", "--", *batch).split()]
+
+
+def batches(files: list[str]) -> Iterator[list[str]]:
+    """
+    Args:
+        files: repository-relative paths.
+
+    Returns:
+        The paths in order, in batches of at most `HASH_BATCH` paths whose
+        encoded names take at most `HASH_BYTES` bytes, a longer single name
+        alone, so one command line stays far below the kernel's limit.
+    """
+    batch: list[str] = []
+    size = 0
+    for path in files:
+        length = len(os.fsencode(path)) + 1
+        if batch and (len(batch) == HASH_BATCH or size + length > HASH_BYTES):
+            yield batch
+            batch, size = [], 0
+        batch.append(path)
+        size += length
+    if batch:
+        yield batch
 
 
 def _mode(path: Path) -> str:
@@ -276,7 +309,9 @@ class Tree:
         Returns:
             The path the kernel reaches inside this tree, the empty string for
             its root, resolving every symbolic link component by component
-            from the tree's own link texts, and the links passed on the way.
+            from the tree's own link texts, and the links passed on the way;
+            for a tree on disk, a link on disk the tree does not hold, such as
+            a git-ignored one, is followed too, without counting as passed.
             Outside the repository, where an absolute link or a `..` above
             the root leads, each step follows the filesystem's link there,
             one component at a time, and the path comes back into the tree
@@ -314,6 +349,10 @@ class Tree:
                 passed.append(here)
                 pending[:0] = _parts(self.links[here])
                 done, outside = self._rooted(here, done, outside)
+            elif (target := self._untracked_link(here)) is not None:
+                hops += 1
+                pending[:0] = _parts(target)
+                done, outside = ([], []) if target.startswith("/") else (done, outside)
             else:
                 done.append(part)
         return _reached(done, outside, len(passed) + hops), tuple(passed)
@@ -322,6 +361,14 @@ class Tree:
         if outside is None:
             return "/".join(done) in self._dirs or (self.disk and os.path.isdir(self.root.joinpath(*done)))
         return os.path.isdir(PurePosixPath("/", *outside))
+
+    def _untracked_link(self, path: str) -> str | None:
+        if not self.disk or path in self.blobs or path in self._dirs:
+            return None
+        try:
+            return os.readlink(self.root / path)
+        except OSError:
+            return None
 
     def _rooted(self, link: str, done: list[str], outside: list[str] | None) -> tuple[list[str], list[str] | None]:
         return ([], []) if self.links[link].startswith("/") else (done, outside)

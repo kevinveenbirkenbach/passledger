@@ -1,3 +1,4 @@
+import math
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -177,6 +178,48 @@ class JunitTest(unittest.TestCase):
         )
         by_file = self.fold(xml)
         self.assertEqual((by_file["tests/test_a.py"].failed, by_file["tests/test_b.py"].passed), (True, True))
+
+    def test_a_report_declaring_a_document_type_is_refused(self):
+        laughs = '<!DOCTYPE t [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]>'
+        with self.assertRaisesRegex(ET.ParseError, "is no JUnit XML"):
+            self.fold(laughs + '<testsuite><testcase classname="tests.test_a" name="&b;"/></testsuite>')
+
+    def test_a_failure_counter_above_deeply_nested_suites_fails_the_report(self):
+        depth = 3000
+        xml = '<testsuite errors="1">' + "<testsuite>" * depth + OWNED + "</testsuite>" * depth + "</testsuite>"
+        self.assertFalse(self.fold(xml)["tests/test_a.py"].passed)
+
+    def test_a_rerun_failure_fails_its_file(self):
+        for tag in ("flakyFailure", "flakyError", "rerunFailure", "rerunError"):
+            with self.subTest(tag):
+                xml = f'<testsuite><testcase classname="tests.test_a" name="t"><{tag}/></testcase></testsuite>'
+                result = self.fold(xml)["tests/test_a.py"]
+                self.assertEqual((result.passed, result.failed), (False, True))
+
+    def test_a_state_attribute_other_than_a_pass_takes_the_pass(self):
+        states = {
+            'status="run"': (True, False),
+            'result="Passed"': (True, False),
+            'status="skipped"': (False, False),
+            'result="NotRun"': (False, False),
+            'status="disabled"': (False, False),
+            'result="Failed"': (False, True),
+            'status="error"': (False, True),
+        }
+        for attribute, expected in states.items():
+            with self.subTest(attribute):
+                result = self.fold(f'<testsuite><testcase classname="tests.test_a" name="t" {attribute}/></testsuite>')
+                self.assertEqual((result["tests/test_a.py"].passed, result["tests/test_a.py"].failed), expected)
+
+    def test_durations_too_large_to_add_stay_finite(self):
+        case = '<testcase classname="tests.test_a" name="t" time="1e308"/>'
+        xml = f"<testsuite>{case}{case}</testsuite>"
+        by_file = self.fold_reports([xml, xml], ["tests/test_a.py"])
+        self.assertTrue(math.isfinite(by_file["tests/test_a.py"].duration))
+
+    def test_a_classname_with_many_dots_is_placed_by_its_start(self):
+        xml = f'<testsuite><testcase classname="tests.test_a.{"x." * 50000}y" name="t" time="1"/></testsuite>'
+        self.assertTrue(self.fold(xml)["tests/test_a.py"].passed)
 
     def test_unreadable_times_add_no_duration(self):
         for value in ("nan", "inf", "-3", "soon"):

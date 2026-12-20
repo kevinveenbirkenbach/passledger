@@ -45,7 +45,8 @@ class ImportGraph:
         for path in tree.blobs:
             if PurePosixPath(path).suffix in BINARY_SUFFIXES:
                 directory, _, name = path.rpartition("/")
-                self._binaries.setdefault((_fold(directory), name.split(".")[0]), []).append(path)
+                for module in _module_names(name):
+                    self._binaries.setdefault((_fold(directory), module), []).append(path)
 
     def _session(self) -> list[PurePosixPath]:
         if self._session_bases is None:
@@ -111,11 +112,12 @@ class ImportGraph:
                     is_dir, is_file = entry.is_dir(), entry.is_file()
                 except OSError:
                     continue
-                name = entry.name.split(".")[0]
                 if is_dir and entry.name.isidentifier():
                     packages.add(entry.name)
-                elif is_file and _loadable(entry.name, name):
-                    modules.setdefault(name, []).append(entry.name)
+                elif is_file:
+                    for name in _module_names(entry.name):
+                        if _loadable(entry.name, name):
+                            modules.setdefault(name, []).append(entry.name)
             self._disk[real] = (modules, packages)
         return self._disk[real]
 
@@ -377,4 +379,14 @@ def _fold(directory: str) -> str:
 
 
 def _loadable(entry: str, name: str) -> bool:
-    return entry in (f"{name}.py", f"{name}.pyc") or (entry.startswith(f"{name}.") and entry.endswith((".so", ".pyd")))
+    if entry in (f"{name}.py", f"{name}.pyc"):
+        return True
+    native = entry.startswith(f"{name}.") and entry.endswith((".so", ".pyd"))
+    return native or (entry.startswith(f"{name}_d.") and entry.endswith(".pyd"))
+
+
+def _module_names(entry: str) -> tuple[str, ...]:
+    stem = entry.split(".")[0]
+    if entry.endswith(".pyd") and stem.endswith("_d") and len(stem) > 2:
+        return stem, stem.removesuffix("_d")
+    return (stem,)
