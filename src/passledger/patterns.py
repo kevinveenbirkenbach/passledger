@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import bisect
 import codecs
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -89,8 +90,34 @@ def select(values: Iterable[str], paths: Iterable[str]) -> list[str]:
     Returns:
         The sorted paths any value matches.
     """
-    compiled = [matcher(value) for value in values]
-    return sorted(path for path in paths if any(p.search(path) for p in compiled))
+    return sorted(set(matching(values, sorted(set(paths)))))
+
+
+def matching(values: Iterable[str], ordered: Sequence[str]) -> Iterator[str]:
+    """
+    Args:
+        values: globs or `re:` expressions.
+        ordered: candidate repository-relative paths, sorted, each once.
+
+    Returns:
+        Each path a value matches, once per value that matches it; a glob
+        reads only the paths that start with its part before the first
+        wildcard, without that part's trailing slash, since a trailing `/**`
+        also matches the path before it. Every value is compiled before the
+        first path is read, so an invalid expression raises `ConfigError`
+        even when the caller stops at an earlier value's first match.
+    """
+    scans = [(matcher(value), "" if value.startswith("re:") else re.split(r"[*?]", value, maxsplit=1)[0].removesuffix("/")) for value in values]
+    return _scan(scans, ordered)
+
+
+def _scan(scans: list[tuple[re.Pattern[str], str]], ordered: Sequence[str]) -> Iterator[str]:
+    for pattern, start in scans:
+        index = bisect.bisect_left(ordered, start)
+        while index < len(ordered) and ordered[index].startswith(start):
+            if pattern.search(ordered[index]):
+                yield ordered[index]
+            index += 1
 
 
 def declared(path: Path) -> list[str]:

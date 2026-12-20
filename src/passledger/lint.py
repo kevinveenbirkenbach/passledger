@@ -5,7 +5,7 @@ import os
 from passledger.config import Config, ConfigError, inside
 from passledger.fingerprint import Inputs
 from passledger.gitfs import Tree, worktree_blobs, worktree_links
-from passledger.patterns import declared, matcher, misspelled, reasoned, select, text
+from passledger.patterns import declared, matching, misspelled, reasoned, select, text
 
 
 def _text(config: Config, path: str) -> str:
@@ -74,6 +74,7 @@ def covers_findings(config: Config, files: set[str]) -> list[str]:
         and per line of such a test that names `covers:` but is no directive.
     """
     findings = []
+    ordered = sorted(files)
     tests = select({glob for suite in config.suites.values() for glob in suite.tests}, files)
     for test in (test for test in tests if inside(config.root, config.root / test)):
         findings += [
@@ -81,8 +82,7 @@ def covers_findings(config: Config, files: set[str]) -> list[str]:
             for number in misspelled(config.root / test)
         ]
         for value in declared(config.root / test):
-            pattern = matcher(value)
-            if not any(pattern.search(path) for path in files):
+            if next(matching((value,), ordered), None) is None:
                 findings.append(f"{test}: covers: {value} matches no file")
     return findings
 
@@ -111,9 +111,8 @@ def self_findings(config: Config, inputs: Inputs) -> list[str]:
     ]
 
 
-def _matches_nothing(values: tuple[str, ...], files: set[str]) -> bool:
-    compiled = [matcher(value) for value in values]
-    return not any(pattern.search(path) for path in files for pattern in compiled)
+def _matches_nothing(values: tuple[str, ...], ordered: tuple[str, ...]) -> bool:
+    return next(matching(values, ordered), None) is None
 
 
 def _defaults(config: Config, inputs: Inputs) -> dict[str, tuple[str, ...]]:
@@ -135,7 +134,7 @@ def default_findings(config: Config, inputs: Inputs) -> list[str]:
         match, sorted by test file.
     """
     defaults = _defaults(config, inputs)
-    empty = {values: _matches_nothing(values, inputs.files) for values in set(defaults.values())}
+    empty = {values: _matches_nothing(values, inputs.ordered) for values in set(defaults.values())}
     return [
         f"{test}: its default rule's inputs {' '.join(values)} match no file; fix the rule or declare covers:"
         for test, values in defaults.items()

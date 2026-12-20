@@ -2,7 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from passledger.patterns import declared, matcher, select
+from passledger.config import ConfigError
+from passledger.patterns import declared, matcher, matching, select
 
 SOURCE = """<?php
 // covers: src/a.php
@@ -52,6 +53,17 @@ class GlobTest(unittest.TestCase):
 
     def test_select_sorts_and_filters(self):
         self.assertEqual(select(["*.md", "re:^b"], ["c.md", "b.txt", "a.py"]), ["b.txt", "c.md"])
+
+    def test_select_by_literal_part_finds_what_a_full_scan_finds(self):
+        paths = ["data", "data/x/y", "dataX", "data.py", "a.py", "a.pyc", "x/a.py", "docs/a/b.md", "src/b.md", "d/e?f"]
+        values = ["data/**", "data/**/**", "data", "a.py", "*.py", "**/a.py", "**", "d/e?f", "re:b\\.md$", "docs/*/b.md", "zz/**"]
+        for value in values:
+            with self.subTest(value=value):
+                self.assertEqual(select([value], paths), sorted(path for path in paths if matcher(value).search(path)))
+
+    def test_an_invalid_expression_raises_even_after_an_earlier_value_matches(self):
+        with self.assertRaises(ConfigError):
+            next(matching(["a.py", "re:["], ["a.py"]))
 
 
 class DeclaredTest(unittest.TestCase):

@@ -11,7 +11,7 @@ from passledger import __version__
 from passledger.config import CONFIG_FILE, Config
 from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
-from passledger.patterns import declared, select
+from passledger.patterns import declared, matching
 
 ALWAYS = "always-"
 PYTEST_CONFIGURATIONS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
@@ -34,6 +34,7 @@ class Inputs:
         self.config = config
         self.tree = tree
         self.files = set(tree.blobs)
+        self.ordered = tuple(sorted(self.files))
         self.sources = self._mirror_sources()
         self.graph = ImportGraph(config.root, tree, config.python_roots)
         self._matches: dict[tuple[str, ...], tuple[str, ...]] = {}
@@ -42,7 +43,7 @@ class Inputs:
 
     def _mirror_sources(self) -> dict[str, list[str]]:
         sources: dict[str, list[str]] = defaultdict(list)
-        for path in sorted(self.files):
+        for path in self.ordered:
             for rule in self.config.mirrors:
                 for test in rule.expand(path):
                     sources[test].append(path)
@@ -58,7 +59,7 @@ class Inputs:
             everything a symbolic link among them reaches.
         """
         if values not in self._matches:
-            self._matches[values] = tuple(sorted(self.tree.inputs(set(select(values, self.files)))))
+            self._matches[values] = tuple(sorted(self.tree.inputs(set(matching(values, self.ordered)))))
         return self._matches[values]
 
     def selects_every(self, values: tuple[str, ...]) -> bool:
