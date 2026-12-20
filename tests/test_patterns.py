@@ -2,7 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from passledger.patterns import declared, matcher, select
+from passledger.config import ConfigError
+from passledger.patterns import declared, matcher, matching, select
 
 SOURCE = """<?php
 // covers: src/a.php
@@ -59,6 +60,10 @@ class GlobTest(unittest.TestCase):
         for value in values:
             with self.subTest(value=value):
                 self.assertEqual(select([value], paths), sorted(path for path in paths if matcher(value).search(path)))
+
+    def test_an_invalid_expression_raises_even_after_an_earlier_value_matches(self):
+        with self.assertRaises(ConfigError):
+            next(matching(["a.py", "re:["], ["a.py"]))
 
 
 class DeclaredTest(unittest.TestCase):

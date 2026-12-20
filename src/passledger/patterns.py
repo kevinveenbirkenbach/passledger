@@ -99,15 +99,20 @@ def matching(values: Iterable[str], ordered: Sequence[str]) -> Iterator[str]:
         values: globs or `re:` expressions.
         ordered: candidate repository-relative paths, sorted, each once.
 
-    Yields:
+    Returns:
         Each path a value matches, once per value that matches it; a glob
         reads only the paths that start with its part before the first
         wildcard, without that part's trailing slash, since a trailing `/**`
-        also matches the path before it.
+        also matches the path before it. Every value is compiled before the
+        first path is read, so an invalid expression raises `ConfigError`
+        even when the caller stops at an earlier value's first match.
     """
-    for value in values:
-        pattern = matcher(value)
-        start = "" if value.startswith("re:") else re.split(r"[*?]", value, maxsplit=1)[0].removesuffix("/")
+    scans = [(matcher(value), "" if value.startswith("re:") else re.split(r"[*?]", value, maxsplit=1)[0].removesuffix("/")) for value in values]
+    return _scan(scans, ordered)
+
+
+def _scan(scans: list[tuple[re.Pattern[str], str]], ordered: Sequence[str]) -> Iterator[str]:
+    for pattern, start in scans:
         index = bisect.bisect_left(ordered, start)
         while index < len(ordered) and ordered[index].startswith(start):
             if pattern.search(ordered[index]):
