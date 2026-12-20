@@ -1,23 +1,13 @@
 from __future__ import annotations
 
 import contextlib
-import importlib.util
 import io
 import os
 import unittest
 from pathlib import Path
 
+from passledger.observe import spike
 from tests.repo import CONFIG, FILES, Repo
-
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "spike.py"
-
-
-def _spike():
-    spec = importlib.util.spec_from_file_location("spike", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    assert spec and spec.loader
-    spec.loader.exec_module(module)
-    return module
 
 
 class SpikeTest(unittest.TestCase):
@@ -43,7 +33,7 @@ class SpikeTest(unittest.TestCase):
         os.chdir(self.repo.root)
         self.addCleanup(os.chdir, cwd)
         with contextlib.redirect_stdout(out):
-            code = _spike().main(["--proposals", str(self.observed)])
+            code = spike.main(["--proposals", str(self.observed), "--suite", "unit", "--commits", "50"])
         self.assertEqual(code, 0)
         return out.getvalue().splitlines()
 

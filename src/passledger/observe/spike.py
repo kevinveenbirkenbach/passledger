@@ -100,7 +100,7 @@ def replay(config: Config, suite: str, sha: str, covers: dict[str, tuple[str, ..
             continue
         own = not set(changed).isdisjoint(needs.own)
         without += own or _hit(needs.patterns, changed)
-        with_proposals += own or _hit(covers.get(test, needs.patterns), changed)
+        with_proposals += own or _hit(covers[test] if test in covers else needs.patterns, changed)
     return Count(sha, without, with_proposals, always)
 
 
@@ -129,16 +129,16 @@ def report(counts: list[Count], unrecordable: dict[str, str]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     """
     Args:
-        argv: `--proposals <observe output> [--suite <name>] [--commits <n>]`;
+        argv: `--proposals <observe output> --suite <name> --commits <n>`;
             the repository is the one the current directory lies in.
 
     Returns:
         The exit status.
     """
-    parser = argparse.ArgumentParser(prog="spike")
+    parser = argparse.ArgumentParser(prog="python -m passledger.observe.spike")
     parser.add_argument("--proposals", type=Path, required=True)
-    parser.add_argument("--suite", default="unit")
-    parser.add_argument("--commits", type=int, default=50)
+    parser.add_argument("--suite", required=True)
+    parser.add_argument("--commits", type=int, required=True)
     args = parser.parse_args(argv)
     config = load(toplevel(Path.cwd()))
     covers, unrecordable = proposals(args.proposals.read_text(encoding="utf-8"))
