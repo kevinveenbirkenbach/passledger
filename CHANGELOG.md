@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0] - 2026-12-20
+
+Added:
+
+- Observe: *passledger.observe.spike* replays recent commits per proposal set
+
+Fixed:
+
+- Lint, select: a glob reads only the paths its literal prefix can match
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): glob prefix scan, spike replay
+
 ## [0.4.0] - 2026-12-18
 
 Added:

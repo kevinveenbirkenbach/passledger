@@ -8,7 +8,7 @@
   in {
     packages.${system}.default = pkgs.python3Packages.buildPythonApplication {
       pname = "passledger";
-      version = "0.4.0";
+      version = "0.5.0";
       pyproject = true;
       src = ./.;
       build-system = [ pkgs.python3Packages.setuptools ];
