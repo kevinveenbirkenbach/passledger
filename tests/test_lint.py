@@ -107,22 +107,21 @@ class LintTest(unittest.TestCase):
     def test_a_python_root_with_dot_dot_is_resolved_the_way_the_kernel_follows_it(self):
         roots = '"linked/../generated", "missing/../src", "./src/"'
         config = MIRROR.replace('python-roots = ["."]', f"python-roots = [{roots}]")
-        repo = Repo({"src/pkg/a.py": "", "src/generated/b.py": "", "tests/test_a.py": ""}, config)
+        files = {"src/pkg/a.py": "", "src/generated/b.py": "", "tests/pkg/test_a.py": "", "tests/generated/test_b.py": ""}
+        repo = Repo(files, config)
         self.addCleanup(repo.close)
         (repo.root / "linked").symlink_to("src/pkg")
         repo.commit("linked root")
-        _, out, _ = repo.run("lint")
-        found = [line for line in out.splitlines() if "python-roots" in line]
-        self.assertEqual(found, ["pyproject.toml: python-roots entry missing/../src holds no file; fix the entry"])
+        expected = "pyproject.toml: python-roots entry missing/../src holds no file; fix the entry\n"
+        self.assertEqual(repo.run("lint"), (1, expected, ""))
 
     def test_a_python_root_holding_only_a_git_ignored_generated_module_passes(self):
         config = MIRROR.replace('python-roots = ["."]', 'python-roots = ["generated"]')
-        repo = Repo({"src/a.py": "", "tests/test_a.py": "", ".gitignore": "generated/\n"}, config)
+        repo = Repo({"src/a.py": "", "tests/test_a.py": "", ".gitignore": ".ledger/\nbuild/\ngenerated/\n"}, config)
         self.addCleanup(repo.close)
         (repo.root / "generated").mkdir()
         (repo.root / "generated" / "proto_pb2.py").write_text("VALUE = 1\n", encoding="utf-8")
-        _, out, _ = repo.run("lint")
-        self.assertEqual([line for line in out.splitlines() if "python-roots" in line], [])
+        self.assertEqual(repo.run("lint"), (0, "", ""))
 
     def test_covers_naming_only_the_test_itself_fails(self):
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "# covers: tests/test_a.py\n"}, MIRROR)
