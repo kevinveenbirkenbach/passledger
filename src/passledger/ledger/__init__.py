@@ -23,7 +23,10 @@ CREATE TABLE IF NOT EXISTS failures (
 """
 PASSED = "SELECT fingerprint FROM passes WHERE fingerprint IN (SELECT value FROM json_each(?))"
 FAILED = "SELECT fingerprint FROM failures WHERE fingerprint IN (SELECT value FROM json_each(?))"
-FAILED_SINCE = FAILED + " AND failed_at > ?"
+RECORD = (
+    "INSERT OR REPLACE INTO passes SELECT ?, ?, ?, ?, ?"
+    " WHERE NOT EXISTS (SELECT 1 FROM failures WHERE fingerprint = ? AND failed_at > ?)"
+)
 
 
 class Ledger:
@@ -59,32 +62,23 @@ class Ledger:
         """
         return self._present(FAILED, fingerprints)
 
-    def failed_since(self, fingerprints: Iterable[str], since: float) -> set[str]:
-        """
-        Args:
-            fingerprints: fingerprints to look up.
-            since: a Unix time, such as when the plan of a run was written.
-
-        Returns:
-            Those a run marked failed after that time, such as a run that
-            overlapped this one and failed under the same fingerprint.
-        """
-        rows = self.db.execute(FAILED_SINCE, (json.dumps(sorted(set(fingerprints))), since))
-        return {row[0] for row in rows}
-
-    def record(self, rows: Iterable[tuple[str, str, str, float]]) -> int:
+    def record(self, rows: Iterable[tuple[str, str, str, float]], since: float) -> int:
         """
         Args:
             rows: (fingerprint, test path, suite, duration in seconds) per passed test file.
+            since: a Unix time, such as when the plan of a run was written; a
+                fingerprint marked failed after it, such as by a run that
+                overlapped this one, gets no pass row.
 
         Returns:
             The number of rows written.
         """
         now = time.time()
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             cursor = self.db.executemany(
-                "INSERT OR REPLACE INTO passes VALUES (?, ?, ?, ?, ?)",
-                [(fp, path, suite, now, duration) for fp, path, suite, duration in rows],
+                RECORD,
+                [(fp, path, suite, now, duration, fp, since) for fp, path, suite, duration in rows],
             )
         return cursor.rowcount
 

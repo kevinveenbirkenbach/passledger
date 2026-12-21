@@ -172,13 +172,14 @@ def root_findings(config: Config, inputs: Inputs) -> list[str]:
 
     Returns:
         One line per `python-roots` entry of the configuration beneath whose
-        directory, reached through links, the working tree holds no file, as
-        for a misspelt root, from which no import would resolve.
+        directory the working tree holds no file, neither reached through
+        links as written nor as normalised, as for a misspelt root, from which
+        no import would resolve.
     """
     return [
         f"{CONFIG_FILE}: python-roots entry {entry} holds no file; fix the entry"
         for entry in config.declared_roots
-        if not inputs.tree.beneath(posixpath.normpath(entry))
+        if not (inputs.tree.beneath(entry) or inputs.tree.beneath(posixpath.normpath(entry)))
     ]
 
 

@@ -1,4 +1,5 @@
 import importlib
+import os
 import re
 import subprocess
 import sys
@@ -28,7 +29,9 @@ def _reference(target: Path) -> tuple:
 
     Returns:
         the `load`, `Inputs` and `Tree` of passledger at the tag `REFERENCE`,
-        imported as the package `ALIAS` so both versions run in one process.
+        imported as the package `ALIAS` so both versions run in one process;
+        a checkout without the tag skips the comparison, except in CI, whose
+        full-history checkout must hold it.
     """
     listed = subprocess.run(
         ["git", "ls-tree", "-r", "--name-only", REFERENCE, "src/passledger"],
@@ -38,7 +41,10 @@ def _reference(target: Path) -> tuple:
         check=False,
     )
     if listed.returncode:
-        raise AssertionError(f"{REFERENCE} is not fetched; run git fetch --tags")
+        missing = f"{REFERENCE} is not fetched; run git fetch --tags"
+        if os.environ.get("CI"):
+            raise AssertionError(missing)
+        raise unittest.SkipTest(missing)
     for path in listed.stdout.split():
         text = subprocess.run(
             ["git", "show", f"{REFERENCE}:{path}"], cwd=ROOT, capture_output=True, text=True, check=True
@@ -92,6 +98,7 @@ class ReferenceGraphTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
         cls.reference = _reference(Path(cls.tmp.name))
 
     @classmethod
@@ -99,7 +106,6 @@ class ReferenceGraphTest(unittest.TestCase):
         sys.path.remove(cls.tmp.name)
         for name in [name for name in sys.modules if name == ALIAS or name.startswith(f"{ALIAS}.")]:
             del sys.modules[name]
-        cls.tmp.cleanup()
 
     def assert_same_answers(self, files, links, changed):
         repo = Repo(files, CONFIG)

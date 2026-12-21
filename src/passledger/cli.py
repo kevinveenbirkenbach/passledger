@@ -110,9 +110,7 @@ def _failing(by_file: dict, fingerprints: dict[str, str]) -> list[str]:
 def _write(config: Config, failing: list[str], rows: list, planned: float) -> tuple[int, int]:
     ledger = Ledger(config.ledger)
     try:
-        revoked = ledger.revoke(failing)
-        failed = ledger.failed_since((row[0] for row in rows), planned)
-        return revoked, ledger.record(row for row in rows if row[0] not in failed)
+        return ledger.revoke(failing), ledger.record(rows, planned)
     finally:
         ledger.close()
 

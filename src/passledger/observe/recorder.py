@@ -229,7 +229,7 @@ class Recorder:
             return
         self._local.busy = True
         try:
-            frame = sys._getframe(1)
+            frame = _caller(sys._getframe(1))
             if self.frames.on_stack(frame):
                 self._event(event, args, frame)
         except Exception as exc:
@@ -419,6 +419,21 @@ def _audited_fork_exec(original: Callable[..., Any]) -> Callable[..., Any]:
         return original(*args, **kwargs)
 
     return fork_exec
+
+
+def _caller(frame: FrameType | None) -> FrameType | None:
+    """
+    Args:
+        frame: the frame that raised an audit event.
+
+    Returns:
+        The first frame on its stack outside this module, so a wrapper of the
+        recorder never counts as the repository's caller when passledger runs
+        from source inside the observed repository.
+    """
+    while frame is not None and frame.f_code.co_filename == __file__:
+        frame = frame.f_back
+    return frame
 
 
 def _collapsed(path: str) -> str:

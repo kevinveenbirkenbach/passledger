@@ -10,12 +10,15 @@ from passledger.patterns import declared
 
 
 class WriteTest(unittest.TestCase):
-    def file(self, data):
+    def named(self, name, data):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        path = Path(folder.name) / "test_x.py"
+        path = Path(folder.name) / name
         path.write_bytes(data)
         return path
+
+    def file(self, data):
+        return self.named("test_x.py", data)
 
     def written(self, data, values):
         path = self.file(data)
@@ -58,6 +61,11 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(held.read(), b"import os\n")
         left = sorted(entry.name for entry in path.parent.iterdir())
         self.assertEqual((path.stat().st_mode & 0o777, left), (0o750, ["test_x.py"]))
+        self.assertEqual(declared(path), ["data/a.yml"])
+
+    def test_a_test_file_whose_name_nearly_fills_the_name_limit_is_written(self):
+        path = self.named(f"test_{'x' * 242}.py", b"import os\n")
+        write(path, ("data/a.yml",))
         self.assertEqual(declared(path), ["data/a.yml"])
 
     def test_a_linked_test_file_keeps_its_link_and_its_target_takes_the_line(self):

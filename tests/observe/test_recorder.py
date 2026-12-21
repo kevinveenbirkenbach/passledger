@@ -2,10 +2,13 @@ import os
 import py_compile
 import sys
 import tempfile
+import threading
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from passledger.observe import recorder
 from passledger.observe.probes import CALLS_AUDITED
 from tests.observe.fixtures import (
     CONFIG,
@@ -306,3 +309,33 @@ class RecorderTest(unittest.TestCase):
     def test_an_allowlisted_library_counts_beyond_its_probe(self):
         self.assertIn("ctypes", self.reasons("selinux_call"))
         self.assertIn("process", self.reasons("ip_call"))
+
+
+def _wrapper(hook):
+    hook(recorder.FORK_EXEC, ("prog",))
+
+
+def _caller(wrapper, hook):
+    wrapper(hook)
+
+
+def _relabelled(function, filename):
+    return types.FunctionType(function.__code__.replace(co_filename=filename), function.__globals__)
+
+
+class WrapperFrameTest(unittest.TestCase):
+    root = Path(recorder.__file__).resolve().parents[3]
+
+    def reasons(self, caller_file):
+        observer = recorder.Recorder(str(self.root), os.devnull)
+        wrapper = _relabelled(_wrapper, recorder.__file__)
+        thread = threading.Thread(target=_relabelled(_caller, caller_file), args=(wrapper, observer._hook))
+        thread.start()
+        thread.join()
+        return set(observer.reasons)
+
+    def test_a_process_started_by_a_caller_outside_the_repository_is_ignored(self):
+        self.assertNotIn("process", self.reasons("/nonexistent-plugin/plugin.py"))
+
+    def test_a_process_started_by_a_repository_caller_through_the_wrapper_counts(self):
+        self.assertIn("process", self.reasons(str(self.root / "tests" / "caller.py")))
