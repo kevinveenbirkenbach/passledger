@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import posixpath
 
 from passledger.config import CONFIG_FILE, Config, ConfigError, inside
 from passledger.fingerprint import Inputs
@@ -172,14 +171,15 @@ def root_findings(config: Config, inputs: Inputs) -> list[str]:
 
     Returns:
         One line per `python-roots` entry of the configuration beneath whose
-        directory the working tree holds no file, neither reached through
-        links as written nor as normalised, as for a misspelt root, from which
-        no import would resolve.
+        directory, reached as written through links and `..` steps the way
+        the kernel follows them, the working tree holds no file, as for a
+        misspelt root or a `..` after a missing directory, from which no
+        import would resolve.
     """
     return [
         f"{CONFIG_FILE}: python-roots entry {entry} holds no file; fix the entry"
         for entry in config.declared_roots
-        if not (inputs.tree.beneath(entry) or inputs.tree.beneath(posixpath.normpath(entry)))
+        if not inputs.tree.beneath(entry)
     ]
 
 

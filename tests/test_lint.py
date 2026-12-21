@@ -104,8 +104,8 @@ class LintTest(unittest.TestCase):
         expected = ["pyproject.toml: python-roots entry scr holds no file; fix the entry"]
         self.assertEqual((code, out.splitlines()), (1, expected))
 
-    def test_a_python_root_with_dot_dot_holds_files_through_a_link_or_by_its_spelling(self):
-        roots = '"linked/../generated", "missing/../src", "linked/../empty"'
+    def test_a_python_root_with_dot_dot_is_resolved_the_way_the_kernel_follows_it(self):
+        roots = '"linked/../generated", "missing/../src", "./src/"'
         config = MIRROR.replace('python-roots = ["."]', f"python-roots = [{roots}]")
         repo = Repo({"src/pkg/a.py": "", "src/generated/b.py": "", "tests/test_a.py": ""}, config)
         self.addCleanup(repo.close)
@@ -113,7 +113,7 @@ class LintTest(unittest.TestCase):
         repo.commit("linked root")
         _, out, _ = repo.run("lint")
         found = [line for line in out.splitlines() if "python-roots" in line]
-        self.assertEqual(found, ["pyproject.toml: python-roots entry linked/../empty holds no file; fix the entry"])
+        self.assertEqual(found, ["pyproject.toml: python-roots entry missing/../src holds no file; fix the entry"])
 
     def test_covers_naming_only_the_test_itself_fails(self):
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "# covers: tests/test_a.py\n"}, MIRROR)
