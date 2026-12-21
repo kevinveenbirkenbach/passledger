@@ -172,15 +172,23 @@ def root_findings(config: Config, inputs: Inputs) -> list[str]:
     Returns:
         One line per `python-roots` entry of the configuration beneath whose
         directory, reached as written through links and `..` steps the way
-        the kernel follows them, the working tree holds no file, as for a
-        misspelt root or a `..` after a missing directory, from which no
-        import would resolve.
+        the kernel follows them, neither the working tree nor the disk holds
+        a file, as for a misspelt root or a `..` after a missing directory,
+        from which no import would resolve; a git-ignored generated module on
+        disk counts, as imports load it.
     """
     return [
         f"{CONFIG_FILE}: python-roots entry {entry} holds no file; fix the entry"
         for entry in config.declared_roots
-        if not inputs.tree.beneath(entry)
+        if not _holds_files(inputs.tree, entry)
     ]
+
+
+def _holds_files(tree: Tree, entry: str) -> bool:
+    if tree.beneath(entry):
+        return True
+    real, _ = tree.resolve(entry)
+    return real is not None and tree.disk and any(files for _, _, files in os.walk(tree.root / real))
 
 
 def findings(config: Config) -> list[str]:

@@ -115,6 +115,15 @@ class LintTest(unittest.TestCase):
         found = [line for line in out.splitlines() if "python-roots" in line]
         self.assertEqual(found, ["pyproject.toml: python-roots entry missing/../src holds no file; fix the entry"])
 
+    def test_a_python_root_holding_only_a_git_ignored_generated_module_passes(self):
+        config = MIRROR.replace('python-roots = ["."]', 'python-roots = ["generated"]')
+        repo = Repo({"src/a.py": "", "tests/test_a.py": "", ".gitignore": "generated/\n"}, config)
+        self.addCleanup(repo.close)
+        (repo.root / "generated").mkdir()
+        (repo.root / "generated" / "proto_pb2.py").write_text("VALUE = 1\n", encoding="utf-8")
+        _, out, _ = repo.run("lint")
+        self.assertEqual([line for line in out.splitlines() if "python-roots" in line], [])
+
     def test_covers_naming_only_the_test_itself_fails(self):
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "# covers: tests/test_a.py\n"}, MIRROR)
         self.assertEqual(code, 1)
