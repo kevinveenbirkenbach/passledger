@@ -24,7 +24,7 @@ from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\udc80-\udcff]")
-UNSAFE = re.compile(r"(?:^|/)-|^@|[\s\x00-\x1f\x7f-\x9f\ud800-\udfff*?\[()]")
+UNSAFE = re.compile(r"(?:^|/)-|^@|::|[\s\x00-\x1f\x7f-\x9f\ud800-\udfff*?\[()]")
 
 
 def _shown(text: str) -> str:
@@ -41,7 +41,10 @@ def _age(value: str) -> float:
     match = re.fullmatch(r"(\d+)([smhd])", value)
     if not match:
         raise argparse.ArgumentTypeError(f"{value!r} is no age such as 30d, 12h, 90m")
-    return int(match.group(1)) * UNITS[match.group(2)]
+    try:
+        return float(int(match.group(1)) * UNITS[match.group(2)])
+    except OverflowError as exc:
+        raise argparse.ArgumentTypeError(f"{value!r} is longer than any age passledger can count") from exc
 
 
 def _scope(root: Path, directory: Path, value: str) -> str:
@@ -72,8 +75,10 @@ def _select(config: Config, args: argparse.Namespace) -> int:
     for test in sorted(selection.selected):
         print(test)
     print(
-        f"passledger: {args.suite}: {len(selection.selected)} of {selection.total} selected, "
-        f"{selection.cached} passed before, {selection.proven} proven by the base",
+        _shown(
+            f"passledger: {args.suite}: {len(selection.selected)} of {selection.total} selected, "
+            f"{selection.cached} passed before, {selection.proven} proven by the base"
+        ),
         file=sys.stderr,
     )
     return 0
@@ -82,7 +87,7 @@ def _select(config: Config, args: argparse.Namespace) -> int:
 def _plan_file(path: Path) -> dict[str, str]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise ConfigError(f"{path} is no plan: {exc}") from exc
     if not isinstance(data, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in data.items()):
         raise ConfigError(f"{path} is no plan: a JSON object of test paths to fingerprints, as select --plan writes it")
@@ -102,9 +107,18 @@ def _failing(by_file: dict, fingerprints: dict[str, str]) -> list[str]:
     return [fingerprint for fingerprint in failed if not fingerprint.startswith(ALWAYS)]
 
 
+def _write(config: Config, failing: list[str], rows: list, planned: float) -> tuple[int, int]:
+    ledger = Ledger(config.ledger)
+    try:
+        return ledger.revoke(failing), ledger.record(rows, planned)
+    finally:
+        ledger.close()
+
+
 def _record(config: Config, args: argparse.Namespace) -> int:
     fingerprints = _plan_file(args.plan)
-    stale = [str(r) for r in args.reports if r.stat().st_mtime_ns <= args.plan.stat().st_mtime_ns]
+    planned = args.plan.stat()
+    stale = [str(r) for r in args.reports if r.stat().st_mtime_ns <= planned.st_mtime_ns]
     if stale:
         print(_shown(f"passledger: {', '.join(stale)} not newer than the plan {args.plan}; nothing recorded"), file=sys.stderr)
         return 1
@@ -113,17 +127,14 @@ def _record(config: Config, args: argparse.Namespace) -> int:
     always = {path for path, fingerprint in fingerprints.items() if fingerprint.startswith(ALWAYS)}
     changed = {path for path, fingerprint in fingerprints.items() if now.get(path) != fingerprint} - always
     rows = _passing(by_file, fingerprints, changed | always, args.suite)
-    ledger = Ledger(config.ledger)
-    try:
-        revoked = ledger.revoke(_failing(by_file, fingerprints))
-        written = ledger.record(rows)
-    finally:
-        ledger.close()
+    revoked, written = _write(config, _failing(by_file, fingerprints), rows, planned.st_mtime)
     if changed:
         print(_shown(f"passledger: inputs changed since the plan, not recorded: {', '.join(sorted(changed))}"), file=sys.stderr)
     print(
-        f"passledger: {args.suite}: recorded {written} passing of {len(by_file)} reported test files, "
-        f"revoked {revoked} earlier passes of failing ones",
+        _shown(
+            f"passledger: {args.suite}: recorded {written} passing of {len(by_file)} reported test files, "
+            f"revoked {revoked} earlier passes of failing ones"
+        ),
         file=sys.stderr,
     )
     return 0

@@ -76,9 +76,52 @@ class LintTest(unittest.TestCase):
             '$text = "no covers: here"',
             "*   covers: src/*.py",
         ]
+        self.assert_near_misses(lines, range(2, 15))
+
+    def assert_near_misses(self, lines, numbers):
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "\n".join(lines) + "\n"}, MIRROR)
-        self.assertEqual(code, 1)
-        self.assertEqual([line.split(": ", 1)[0] for line in out], [f"tests/test_a.py:{n}" for n in range(2, 15)])
+        found = [line.split(": ", 1)[0] for line in out]
+        self.assertEqual((code, found), (1, [f"tests/test_a.py:{n}" for n in numbers]))
+
+    def test_a_phpunit_annotation_or_a_line_opting_out_is_no_near_miss(self):
+        lines = [
+            "# covers: src/*.py",
+            " * @covers ::add",
+            " * @covers \\App\\Calc::add",
+            "{covers: 'x.yml'}  // nocheck: covers",
+            "- covers: y.yml  # nocheck: covers",
+            "## covers: z.yml",
+        ]
+        self.assert_near_misses(lines, [6])
+
+    def test_a_python_root_holding_no_file_fails(self):
+        config = MIRROR.replace('python-roots = ["."]', 'python-roots = [".", "src", "scr", "linked"]')
+        repo = Repo({"src/a.py": "", "tests/test_a.py": ""}, config)
+        self.addCleanup(repo.close)
+        (repo.root / "linked").symlink_to("src")
+        repo.commit("linked root")
+        code, out, _ = repo.run("lint")
+        expected = ["pyproject.toml: python-roots entry scr holds no file; fix the entry"]
+        self.assertEqual((code, out.splitlines()), (1, expected))
+
+    def test_a_python_root_with_dot_dot_is_resolved_the_way_the_kernel_follows_it(self):
+        roots = '"linked/../generated", "missing/../src", "./src/"'
+        config = MIRROR.replace('python-roots = ["."]', f"python-roots = [{roots}]")
+        files = {"src/pkg/a.py": "", "src/generated/b.py": "", "tests/pkg/test_a.py": "", "tests/generated/test_b.py": ""}
+        repo = Repo(files, config)
+        self.addCleanup(repo.close)
+        (repo.root / "linked").symlink_to("src/pkg")
+        repo.commit("linked root")
+        expected = "pyproject.toml: python-roots entry missing/../src holds no file; fix the entry\n"
+        self.assertEqual(repo.run("lint"), (1, expected, ""))
+
+    def test_a_python_root_holding_only_a_git_ignored_generated_module_passes(self):
+        config = MIRROR.replace('python-roots = ["."]', 'python-roots = ["generated"]')
+        repo = Repo({"src/a.py": "", "tests/test_a.py": "", ".gitignore": ".ledger/\nbuild/\ngenerated/\n"}, config)
+        self.addCleanup(repo.close)
+        (repo.root / "generated").mkdir()
+        (repo.root / "generated" / "proto_pb2.py").write_text("VALUE = 1\n", encoding="utf-8")
+        self.assertEqual(repo.run("lint"), (0, "", ""))
 
     def test_covers_naming_only_the_test_itself_fails(self):
         code, out = self.lint({"src/a.py": "", "tests/test_a.py": "# covers: tests/test_a.py\n"}, MIRROR)

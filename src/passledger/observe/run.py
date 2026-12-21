@@ -77,6 +77,13 @@ def _record(root: Path, argv: list[str], base: dict[str, str], test: str) -> Rec
 def _parsed(report: Path, returncode: int, output: str) -> Recording:
     if not report.is_file():
         return Recording({}, {"no report": [f"pytest exited with {returncode} before the session ended"]}, {}, output, ())
+    try:
+        return _read(report, returncode, output)
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError) as exc:
+        return Recording({}, {"error": [f"malformed recording report: {exc!r}"[:OUTPUT_TAIL]]}, {}, output, ())
+
+
+def _read(report: Path, returncode: int, output: str) -> Recording:
     data = json.loads(report.read_text(encoding="utf-8"))
     reasons: dict[str, list[str]] = data["reasons"]
     status = data["exitstatus"]

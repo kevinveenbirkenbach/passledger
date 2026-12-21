@@ -81,7 +81,7 @@ def _proves(config: Config, suite: str, sha: str) -> bool:
     try:
         proof = subprocess.run(argv, cwd=config.root, env=env, stdin=subprocess.DEVNULL, stdout=STDERR, check=False)
         return proof.returncode == 0
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise ConfigError(f"base-proof cannot run {argv[0]!r}: {exc}") from exc
 
 

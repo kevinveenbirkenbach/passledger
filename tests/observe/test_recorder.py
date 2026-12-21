@@ -2,10 +2,13 @@ import os
 import py_compile
 import sys
 import tempfile
+import threading
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from passledger.observe import recorder
 from passledger.observe.probes import CALLS_AUDITED
 from tests.observe.fixtures import (
     CONFIG,
@@ -73,6 +76,12 @@ BODIES = {
     "linked_init": "import pkg.leaf\n\n\ndef test_linked_init():\n    assert pkg.leaf.VALUE\n",
     "linked_suffix": "import mod\n\n\ndef test_linked_suffix():\n    assert mod.VALUE\n",
     "process": 'import subprocess\n\n\ndef test_process():\n    subprocess.run([sys.executable, "--version"], check=True, capture_output=True)\n',
+    "pool": (
+        "import concurrent.futures\nimport multiprocessing\n\n\ndef test_pool():\n"
+        '    context = multiprocessing.get_context("spawn")\n'
+        "    with concurrent.futures.ProcessPoolExecutor(1, mp_context=context) as pool:\n"
+        "        assert pool.submit(abs, -1).result() == 1\n"
+    ),
     "sqlite": 'import sqlite3\n\n\ndef test_sqlite():\n    sqlite3.connect(":memory:").close()\n',
     "ctypes": "import ctypes\n\n\ndef test_ctypes():\n    assert ctypes.CDLL(None)\n",
     "lxml": "import lxml\n\n\ndef test_lxml():\n    assert lxml\n",
@@ -227,6 +236,7 @@ class RecorderTest(unittest.TestCase):
     def test_each_unrecordable_class_is_reported(self):
         classes = {
             "process": "process",
+            "pool": "process",
             "sqlite": "sqlite",
             "ctypes": "ctypes",
             "lxml": "lxml",
@@ -299,3 +309,33 @@ class RecorderTest(unittest.TestCase):
     def test_an_allowlisted_library_counts_beyond_its_probe(self):
         self.assertIn("ctypes", self.reasons("selinux_call"))
         self.assertIn("process", self.reasons("ip_call"))
+
+
+def _wrapper(hook):
+    hook(recorder.FORK_EXEC, ("prog",))
+
+
+def _caller(wrapper, hook):
+    wrapper(hook)
+
+
+def _relabelled(function, filename):
+    return types.FunctionType(function.__code__.replace(co_filename=filename), function.__globals__)
+
+
+class WrapperFrameTest(unittest.TestCase):
+    root = Path(recorder.__file__).resolve().parents[3]
+
+    def reasons(self, caller_file):
+        observer = recorder.Recorder(str(self.root), os.devnull)
+        wrapper = _relabelled(_wrapper, recorder.__file__)
+        thread = threading.Thread(target=_relabelled(_caller, caller_file), args=(wrapper, observer._hook))
+        thread.start()
+        thread.join()
+        return set(observer.reasons)
+
+    def test_a_process_started_by_a_caller_outside_the_repository_is_ignored(self):
+        self.assertNotIn("process", self.reasons("/nonexistent-plugin/plugin.py"))
+
+    def test_a_process_started_by_a_repository_caller_through_the_wrapper_counts(self):
+        self.assertIn("process", self.reasons(str(self.root / "tests" / "caller.py")))

@@ -5,8 +5,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from passledger.gitfs import Tree, ignored_paths, worktree_blobs
-from tests.repo import CONFIG, Repo
+from passledger.gitfs import (
+    HASH_BATCH,
+    HASH_BYTES,
+    Tree,
+    batches,
+    ignored_paths,
+    toplevel,
+    worktree_blobs,
+)
+from tests.repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
 
 LINKS = {
     "lib": "util",
@@ -91,6 +99,14 @@ class TreeTest(unittest.TestCase):
             tree = Tree({"helpers.py": "blob"}, {"helpers.py": f"{tmp}/one/x.py"}, Path(tmp, "repo"), True)
             self.assertIsNone(tree.resolve("helpers.py")[0])
 
+    def test_dot_dot_after_a_link_on_disk_the_tree_lacks_goes_where_the_link_leads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "build").symlink_to("deep/er")
+            files = dict.fromkeys(["deep/impl.py", "deep/er/keep.txt", "impl.py"], "blob")
+            for disk, expected in ((True, "deep/impl.py"), (False, None)):
+                with self.subTest(disk=disk):
+                    self.assertEqual(Tree(files, {}, Path(tmp), disk).resolve("build/../impl.py"), (expected, ()))
+
     def test_inputs_hold_the_links_passed_and_the_file_reached(self):
         self.assertEqual(self.tree.inputs({"lib/alias.py"}), {"lib", "util/alias.py", "real/impl.py"})
 
@@ -173,10 +189,68 @@ class WorktreeBlobsTest(unittest.TestCase):
                 repo.write({"vendor/broken/x.py": "X = 1\n", "vendor/broken/.git/refs/heads/main": ref})
                 self._assert_head_read_fails(repo)
 
+    def test_a_broken_head_below_a_directory_named_with_the_path_separator_is_never_read_from_above(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        head = repo.git("rev-parse", "HEAD")
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{head},ven{os.pathsep}dor/lib")
+        repo.write({f"ven{os.pathsep}dor/lib/.git/HEAD": "nonsense\n"})
+        self._assert_head_read_fails(repo)
+
     def _assert_head_read_fails(self, repo):
         with self.assertRaises(subprocess.CalledProcessError) as raised:
             worktree_blobs(repo.root)
         self.assertIn("HEAD^{commit}", raised.exception.cmd)
+        self.assertTrue(raised.exception.stderr.startswith(str(repo.root)), raised.exception.stderr)
+
+    def test_an_unmerged_path_counts_by_its_content_on_disk(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        repo.git("checkout", "-q", "-b", "side")
+        repo.write({"a.py": "A = 2\n"})
+        repo.commit("side")
+        repo.git("checkout", "-q", "main")
+        repo.write({"a.py": "A = 3\n"})
+        repo.commit("main")
+        with self.assertRaises(subprocess.CalledProcessError):
+            repo.git("merge", "-q", "side")
+        self.assertIn("a.py", repo.git("diff", "--name-only", "--diff-filter=U"))
+        on_disk = repo.git("hash-object", "a.py")
+        self.assertEqual(worktree_blobs(repo.root)["a.py"], f"100644:{on_disk}")
+
+    def test_variables_that_change_how_git_reads_paths_or_attributes_never_reach_it(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        repo.write({"b.py": "B = 1\n", "build/x.yml": "x: 1\n"})
+        hostile = {"GIT_ATTR_SOURCE": "no-such-ref", "GIT_LITERAL_PATHSPECS": "1", "GIT_GLOB_PATHSPECS": "1"}
+        with mock.patch.dict(os.environ, hostile):
+            self.assertIn("b.py", worktree_blobs(repo.root))
+            self.assertEqual(ignored_paths(repo.root, {"build/x.yml", "b.py"}), {"build/x.yml"})
+
+    def test_hash_batches_keep_every_path_in_order_within_the_byte_limit(self):
+        files = [f"{'d' * 200}/{index:04}.py" for index in range(2000)]
+        found = list(batches(files))
+        self.assertEqual([path for batch in found for path in batch], files)
+        for batch in found:
+            self.assertLessEqual(sum(len(path) + 1 for path in batch), HASH_BYTES)
+            self.assertLessEqual(len(batch), HASH_BATCH)
+
+    def test_toplevel_keeps_whitespace_that_ends_the_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, "repo ")
+            root.mkdir()
+            env = {key: value for key, value in os.environ.items() if key not in LOCAL_GIT_ENV} | GIT_ENV
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=env)
+            self.assertEqual(toplevel(root), root.resolve())
+
+    def test_the_test_repository_ignores_the_git_dir_a_hook_passes_on(self):
+        outer = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(outer.close)
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(outer.root / ".git"), "GIT_WORK_TREE": str(outer.root)}):
+            inner = Repo({"b.py": "B = 1\n"}, CONFIG)
+            self.addCleanup(inner.close)
+        self.assertTrue((inner.root / ".git").is_dir())
+        self.assertEqual(outer.git("log", "--format=%s"), "initial")
 
     def test_names_git_would_unquote_hash_their_own_content(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from passledger.cli import main
+from passledger.gitfs import commit_blobs, commit_links, worktree_blobs, worktree_links
 
 GIT_ENV = {
     "GIT_CONFIG_GLOBAL": os.devnull,
@@ -18,6 +19,9 @@ GIT_ENV = {
     "GIT_COMMITTER_NAME": "passledger",
     "GIT_COMMITTER_EMAIL": "passledger@example.invalid",
 }
+LOCAL_GIT_ENV = frozenset(
+    subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True).stdout.split()
+)
 
 CONFIG = """
 [tool.passledger]
@@ -66,9 +70,9 @@ class Repo:
         self._tmp.cleanup()
 
     def git(self, *args: str) -> str:
-        return subprocess.run(
-            ["git", *args], cwd=self.root, env={**os.environ, **GIT_ENV}, capture_output=True, text=True, check=True
-        ).stdout.strip()
+        env = {key: value for key, value in os.environ.items() if key not in LOCAL_GIT_ENV} | GIT_ENV
+        done = subprocess.run(["git", *args], cwd=self.root, env=env, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
 
     def write(self, files: dict[str, str]) -> None:
         for path, text in files.items():
@@ -80,6 +84,20 @@ class Repo:
         self.git("add", "-A")
         self.git("commit", "-q", "--no-gpg-sign", "-m", message)
         return self.git("rev-parse", "HEAD")
+
+    def sides(self, base: str) -> dict[str, tuple]:
+        """
+        Args:
+            base: the commit of the base side.
+
+        Returns:
+            the `Tree` arguments of the worktree and of `base`, by side name.
+        """
+        worktree = worktree_blobs(self.root)
+        return {
+            "worktree": (worktree, worktree_links(self.root, worktree), self.root, True),
+            "base": (commit_blobs(self.root, base), commit_links(self.root, base), self.root, False),
+        }
 
     def run(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()

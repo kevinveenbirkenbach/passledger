@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -351,6 +352,15 @@ class SelectRecordTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("pruned 3 rows", err)
         self.assertEqual(self.repo.select(), ALL)
+
+    def test_prune_keeps_rows_younger_than_the_age(self):
+        self.pass_all()
+        with contextlib.closing(sqlite3.connect(self.repo.root / ".ledger" / "ledger.sqlite3")) as db, db:
+            db.execute("UPDATE passes SET passed_at = passed_at - 31 * 86400 WHERE test_path = 'tests/test_calc.py'")
+        code, _, err = self.repo.run("prune", "--older-than", "30d")
+        self.assertEqual(code, 0)
+        self.assertIn("pruned 1 rows", err)
+        self.assertEqual(self.repo.select(), ["tests/test_calc.py"])
 
 
 def proof_config(command):

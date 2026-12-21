@@ -225,7 +225,7 @@ class Proposer:
             replaces the test file's covers lines or its default rule; a
             glob that matches no file gives way as in `proposal`.
         """
-        parsed = {value: _requirement(value) for value in needs.patterns}
+        parsed = {value: _requirement(_collapsed(value)) for value in needs.patterns}
         kept = {value for value, requirement in parsed.items() if requirement is None}
         merged = reduced({requirement for requirement in parsed.values() if requirement is not None} | outside)
         return ["**"] if EVERYTHING in merged else _joined({*kept, *rendered(merged)}, map(self._usable, globs), set())
@@ -286,6 +286,8 @@ def _covered(requirement: Requirement, files: set[str], values: set[str]) -> boo
 def _collapsed(value: str) -> str:
     while not value.startswith("re:") and value.endswith("/**/**"):
         value = value[:-3]
+    while value.startswith("**/**"):
+        value = value[3:]
     return value
 
 

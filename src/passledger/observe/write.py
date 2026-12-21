@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
+import os
 import re
+import stat
+import tempfile
 from pathlib import Path
 
 from passledger.config import ConfigError
-from passledger.patterns import DIRECTIVE
+from passledger.patterns import DIRECTIVE, lines
 
 CODING = re.compile(r"^[ \t\f]*#.*?coding[:=]")
 
@@ -16,7 +20,10 @@ def write(path: Path, values: tuple[str, ...]) -> None:
         path: a Python test file, read as UTF-8 with or without a byte order mark.
         values: the covers values it declares from now on, in one directive
             that replaces every covers line it holds, at the place of the
-            first one, or else below a leading shebang and encoding line.
+            first one, or else below a leading shebang and encoding line;
+            the file a link reaches is replaced at once by a new file of the
+            same mode, so a reader never sees half of it and a link placed
+            there meanwhile is replaced, never followed.
     """
     data = path.read_bytes()
     try:
@@ -24,7 +31,21 @@ def write(path: Path, values: tuple[str, ...]) -> None:
     except UnicodeDecodeError as exc:
         raise ConfigError(f"{path} is no UTF-8 text, so observe cannot write its covers: line: {exc}") from exc
     mark = codecs.BOM_UTF8 if data.startswith(codecs.BOM_UTF8) else b""
-    path.write_bytes(mark + "".join(_edited(text.splitlines(keepends=True), values)).encode("utf-8"))
+    _replace(Path(os.path.realpath(path)), mark + "".join(_edited(lines(text), values)).encode("utf-8"))
+
+
+def _replace(target: Path, data: bytes) -> None:
+    mode = stat.S_IMODE(target.stat().st_mode)
+    descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=".passledger-", suffix=".tmp")
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+        os.chmod(temporary, mode)
+        os.replace(temporary, target)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary)
+        raise
 
 
 def _edited(lines: list[str], values: tuple[str, ...]) -> list[str]:

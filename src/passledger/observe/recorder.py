@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 from collections import Counter
@@ -16,14 +17,21 @@ from passledger.observe.frames import Frames
 from passledger.observe.probes import allowed
 from passledger.patterns import REASON
 
+try:
+    import _posixsubprocess
+except ImportError:
+    _posixsubprocess = None
+
 ROOT_ENV = "PASSLEDGER_OBSERVE_ROOT"
 REPORT_ENV = "PASSLEDGER_OBSERVE_REPORT"
 STATS = ("stat", "lstat", "access", "readlink")
 FEATURES = ("supports_dir_fd", "supports_fd", "supports_follow_symlinks", "supports_effective_ids")
 LISTINGS = frozenset({"os.listdir", "os.scandir"})
 SQLITE = frozenset({"sqlite3.connect", "sqlite3.connect/handle"})
+FORK_EXEC = "passledger.fork_exec"
 PROCESSES = frozenset(
     {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty", "os.startfile", "pty.spawn"}
+    | {FORK_EXEC}
 )
 GLOB = "passledger.glob"
 GLOB_END = "passledger.glob.end"
@@ -99,6 +107,8 @@ class Recorder:
         for name in STATS:
             self._replace(name, self._stat_wrapper(name))
         self._replace("open", self._open_wrapper())
+        if _posixsubprocess is not None:
+            _posixsubprocess.fork_exec = _audited_fork_exec(_posixsubprocess.fork_exec)
         sys.addaudithook(self._hook)
 
     def _replace(self, name: str, wrapper: Callable[..., Any]) -> None:
@@ -219,7 +229,7 @@ class Recorder:
             return
         self._local.busy = True
         try:
-            frame = sys._getframe(1)
+            frame = _caller(sys._getframe(1))
             if self.frames.on_stack(frame):
                 self._event(event, args, frame)
         except Exception as exc:
@@ -387,6 +397,43 @@ class Recorder:
         }
         with open(self.report, "w", encoding="utf-8") as handle:
             json.dump(payload, handle)
+
+
+def _audited_fork_exec(original: Callable[..., Any]) -> Callable[..., Any]:
+    """
+    Args:
+        original: `_posixsubprocess.fork_exec`, which starts a process
+            without an audit event when `multiprocessing` calls it directly.
+
+    Returns:
+        A wrapper raising `FORK_EXEC` with the program before every call that
+        does not come from `subprocess.Popen`, which audits its own.
+    """
+    popen = subprocess.Popen._execute_child.__code__
+
+    @functools.wraps(original)
+    def fork_exec(*args: Any, **kwargs: Any) -> Any:
+        if sys._getframe(1).f_code is not popen:
+            argv = args[0] if args and isinstance(args[0], (list, tuple)) else ()
+            sys.audit(FORK_EXEC, argv[0] if argv else "")
+        return original(*args, **kwargs)
+
+    return fork_exec
+
+
+def _caller(frame: FrameType | None) -> FrameType | None:
+    """
+    Args:
+        frame: the frame that raised an audit event.
+
+    Returns:
+        The first frame on its stack outside this module, so a wrapper of the
+        recorder never counts as the repository's caller when passledger runs
+        from source inside the observed repository.
+    """
+    while frame is not None and frame.f_code.co_filename == __file__:
+        frame = frame.f_back
+    return frame
 
 
 def _collapsed(path: str) -> str:
