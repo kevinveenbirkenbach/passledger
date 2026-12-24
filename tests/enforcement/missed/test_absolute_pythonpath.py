@@ -1,0 +1,57 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from passledger.config import load
+from tests.repo import Repo
+
+CONFIG = """
+[tool.passledger]
+ledger = ".ledger/ledger.sqlite3"
+
+[[tool.passledger.suite]]
+name = "unit"
+tests = ["tests/test_*.py"]
+"""
+TABLES = {"[tool.pytest.ini_options]": "'{path}'", "[tool.pytest]": "['{path}']"}
+
+
+class AbsolutePythonPathTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo({"src/app.py": "", "tests/test_a.py": "import app\n"}, CONFIG)
+        self.addCleanup(self.repo.close)
+
+    def configure(self, table, path):
+        self.repo.write({"pyproject.toml": f"{CONFIG}\n{table}\npythonpath = {TABLES[table].format(path=path)}\n"})
+
+    def test_an_absolute_entry_inside_the_repository_is_an_import_base(self):
+        alias = Path(self.enterContext(tempfile.TemporaryDirectory())) / "alias"
+        alias.symlink_to(self.repo.root)
+        for table in TABLES:
+            for root in (self.repo.root, alias):
+                with self.subTest(table=table, root=root):
+                    self.configure(table, root / "src")
+                    self.repo.write({"src/app.py": ""})
+                    self.repo.pass_selected()
+                    self.repo.write({"src/app.py": "X = 1\n"})
+                    self.assertEqual(self.repo.select(), ["tests/test_a.py"])
+
+    def test_an_absolute_entry_follows_links_as_a_relative_one_does(self):
+        alias = Path(self.enterContext(tempfile.TemporaryDirectory())) / "alias"
+        alias.symlink_to(self.repo.root)
+        self.repo.write({"lib/src/app.py": "", "lib/v1/app.py": ""})
+        (self.repo.root / "link").symlink_to("lib/v1")
+        for entry, root in ((f"{self.repo.root}/link/../src", "link/../src"), (f"{alias}/link", "link")):
+            with self.subTest(entry):
+                self.configure("[tool.pytest]", entry)
+                self.assertEqual(load(self.repo.root).python_roots, (".", root))
+                with mock.patch.dict(os.environ, {"PYTHONPATH": entry}):
+                    self.assertEqual(load(self.repo.root).relative_env[0], ("PYTHONPATH", root))
+
+    def test_an_absolute_entry_outside_the_repository_is_none(self):
+        for entry in (os.path.dirname(self.repo.root), f"{self.repo.root}/../elsewhere"):
+            with self.subTest(entry):
+                self.configure("[tool.pytest]", entry)
+                self.assertEqual(load(self.repo.root).python_roots, (".",))

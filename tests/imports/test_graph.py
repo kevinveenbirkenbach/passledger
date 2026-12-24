@@ -1,14 +1,13 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from passledger.config import load
 from passledger.fingerprint import Inputs
-from passledger.gitfs import (
-    Tree,
-)
 from passledger.imports import ImportGraph
 from passledger.plan import candidates
+from passledger.tree import Tree
 from tests.repo import CONFIG, Repo
 
 FILES = {
@@ -198,6 +197,13 @@ class ImportGraphTest(unittest.TestCase):
         self.graph.closure("lone.py", "lone.py")
         self.assertEqual(self.graph.unparsed, {"lone.py"})
 
+    def test_a_module_linked_to_a_device_is_marked_and_never_read(self):
+        module = self.root / "pkg" / "d.py"
+        module.unlink()
+        module.symlink_to(os.devnull)
+        self.graph.closure("pkg/d.py", "pkg/d.py")
+        self.assertEqual(self.graph.unparsed, {"pkg/d.py"})
+
     def test_star_import_takes_every_direct_submodule(self):
         self.assertEqual(
             self.graph.closure("uses_star.py", "uses_star.py"),
@@ -266,7 +272,7 @@ class ImportGraphTest(unittest.TestCase):
         )
 
     def test_absolute_import_resolves_beside_a_conftest_above(self):
-        self.assertEqual(self.graph.closure("suite/unit/test_y.py", "suite/unit/test_y.py"), {"suite/shared.py"})
+        self.assertEqual(self.graph.closure("suite/unit/test_y.py", "suite/unit/test_y.py"), {"suite/shared.py", "shared/__path__"})
 
     def test_conftests_are_every_conftest_above(self):
         self.assertEqual(self.graph.conftests("suite/unit/test_y.py"), {"suite/conftest.py"})

@@ -339,3 +339,26 @@ class WrapperFrameTest(unittest.TestCase):
 
     def test_a_process_started_by_a_repository_caller_through_the_wrapper_counts(self):
         self.assertIn("process", self.reasons(str(self.root / "tests" / "caller.py")))
+
+
+class ReasonTest(unittest.TestCase):
+    def details(self, event, *args):
+        observer = recorder.Recorder(str(Path(recorder.__file__).resolve().parents[3]), os.devnull)
+        observer._event(event, args, sys._getframe())
+        return str(observer.reasons)
+
+    def test_a_reason_never_holds_the_data_of_a_call(self):
+        calls = {
+            "os.system": ("curl --header token=hunter2",),
+            "ctypes.create_string_buffer": (b"hunter2", 7),
+            "ctypes.create_unicode_buffer": ("hunter2", 7),
+            "open": ({"token": "hunter2"}, "r", 0),
+        }
+        for event, args in calls.items():
+            with self.subTest(event):
+                self.assertNotIn("hunter2", self.details(event, *args))
+
+    def test_a_reason_names_the_program_or_library_of_a_call(self):
+        for event in ("subprocess.Popen", "os.exec", "os.posix_spawn", recorder.FORK_EXEC, "ctypes.dlopen"):
+            with self.subTest(event):
+                self.assertIn(f"{event} /opt/tool at ", self.details(event, "/opt/tool", ["tool", "hunter2"]))

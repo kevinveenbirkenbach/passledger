@@ -9,9 +9,9 @@ from typing import NamedTuple
 
 from passledger import __version__
 from passledger.config import CONFIG_FILE, Config
-from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
 from passledger.patterns import declared, matching
+from passledger.tree import Tree
 
 ALWAYS = "always-"
 PYTEST_CONFIGURATIONS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
@@ -126,7 +126,7 @@ class Inputs:
                 own |= roots.union(*(self.graph.closure(root, test) for root in roots))
             parsed = not own & self.graph.unparsed
             if test.endswith(".py"):
-                own |= self.graph.stored_compiled | _pytest_configurations(test)
+                own |= self.graph.binaries.stored | _pytest_configurations(test)
             found = self.tree.inputs(own) | (own & self.graph.disk_sources.keys())
             self._needs[test] = Needs(self.patterns(test), tuple(sorted(found)), parsed)
         return self._needs[test]

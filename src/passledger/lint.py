@@ -4,8 +4,9 @@ import os
 
 from passledger.config import CONFIG_FILE, Config, ConfigError, inside
 from passledger.fingerprint import Inputs
-from passledger.gitfs import Tree, worktree_blobs, worktree_links
+from passledger.gitfs import worktree_blobs, worktree_links
 from passledger.patterns import declared, matching, misspelled, reasoned, select, text
+from passledger.tree import Tree
 
 
 def _text(config: Config, path: str) -> str:
@@ -184,6 +185,24 @@ def root_findings(config: Config, inputs: Inputs) -> list[str]:
     ]
 
 
+def global_findings(config: Config, inputs: Inputs) -> list[str]:
+    """
+    Args:
+        config: the repository's configuration.
+        inputs: the inputs of the working tree.
+
+    Returns:
+        One line per `global` value that matches no file, as one a rename
+        leaves behind, since no change to the file it was meant for would
+        select a test.
+    """
+    return [
+        f"{CONFIG_FILE}: global value {value} matches no file; fix or drop the value"
+        for value in config.global_inputs
+        if _matches_nothing((value,), inputs.ordered)
+    ]
+
+
 def _holds_files(tree: Tree, entry: str) -> bool:
     if tree.beneath(entry):
         return True
@@ -199,13 +218,13 @@ def findings(config: Config) -> list[str]:
     Returns:
         Every finding of `lint` over the working tree, one line each in the
         form `<path>: <message>` or `<path>:<line>: <message>`, the path
-        relative to the repository root: the `python-roots` findings, the
-        mirror findings sorted by source, then the covers findings per test
-        file, then the self-only covers, the default rule and the
-        `require-covers` findings, each sorted by test file.
+        relative to the repository root: the `python-roots` and the `global`
+        findings, the mirror findings sorted by source, then the covers
+        findings per test file, then the self-only covers, the default rule
+        and the `require-covers` findings, each sorted by test file.
     """
     tracked = worktree_blobs(config.root)
     inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
-    found = root_findings(config, inputs) + mirror_findings(config, inputs.files)
+    found = root_findings(config, inputs) + global_findings(config, inputs) + mirror_findings(config, inputs.files)
     found += covers_findings(config, inputs.files) + self_findings(config, inputs)
     return found + default_findings(config, inputs) + require_findings(config, inputs)

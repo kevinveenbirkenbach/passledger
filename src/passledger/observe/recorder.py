@@ -13,6 +13,7 @@ from collections.abc import Callable
 from types import FrameType
 from typing import Any, NamedTuple
 
+from passledger.observe.certificates import audit_certificates
 from passledger.observe.frames import Frames
 from passledger.observe.probes import allowed
 from passledger.patterns import REASON
@@ -33,6 +34,7 @@ PROCESSES = frozenset(
     {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty", "os.startfile", "pty.spawn"}
     | {FORK_EXEC}
 )
+NAMED = frozenset({"subprocess.Popen", "os.exec", "os.posix_spawn", FORK_EXEC, "ctypes.dlopen"})
 GLOB = "passledger.glob"
 GLOB_END = "passledger.glob.end"
 SCOPES = frozenset({GLOB, GLOB_END})
@@ -86,6 +88,8 @@ class Recorder:
         self._local = threading.local()
         self._lock = threading.Lock()
         self._stacks: list[list[Scope]] = []
+        self._main: int | None = None
+        self.running = False
         self._original: dict[str, Callable[..., Any]] = {name: getattr(os, name) for name in (*STATS, "open")}
 
     @classmethod
@@ -104,11 +108,13 @@ class Recorder:
         return recorder
 
     def install(self) -> None:
+        self._main = threading.main_thread().ident
         for name in STATS:
             self._replace(name, self._stat_wrapper(name))
         self._replace("open", self._open_wrapper())
         if _posixsubprocess is not None:
             _posixsubprocess.fork_exec = _audited_fork_exec(_posixsubprocess.fork_exec)
+        audit_certificates()
         sys.addaudithook(self._hook)
 
     def _replace(self, name: str, wrapper: Callable[..., Any]) -> None:
@@ -224,13 +230,25 @@ class Recorder:
     def _busy(self) -> bool:
         return getattr(self._local, "busy", False)
 
+    def _counts(self, frame: FrameType | None) -> bool:
+        """
+        Args:
+            frame: the innermost frame of an event.
+
+        Returns:
+            Whether the test file answers for the event: any event while a
+            case runs, which `running` tells, or in a thread other than the
+            main one, and otherwise one with a repository frame on its stack.
+        """
+        return self.running or self._main not in (None, threading.get_ident()) or self.frames.on_stack(frame)
+
     def _hook(self, event: str, args: tuple) -> None:
         if (event not in EVENTS and not event.startswith("ctypes.")) or self._busy():
             return
         self._local.busy = True
         try:
-            frame = _caller(sys._getframe(1))
-            if self.frames.on_stack(frame):
+            frame = _caller(sys._getframe().f_back)
+            if self._counts(frame):
                 self._event(event, args, frame)
         except Exception as exc:
             self.flag("recorder error", f"{event}: {exc!r}")
@@ -255,7 +273,7 @@ class Recorder:
             with self._lock:
                 self.ignored[label] += 1
             return
-        shown = os.fsdecode(os.fspath(args[0])) if args and isinstance(args[0], (str, bytes, os.PathLike)) else ""
+        shown = os.fsdecode(os.fspath(args[0])) if event in NAMED and args and isinstance(args[0], (str, bytes, os.PathLike)) else ""
         self.flag(reason, f"{event} {shown} at {self.frames.location(frame)}")
 
     def _open(self, args: tuple) -> None:
@@ -281,7 +299,7 @@ class Recorder:
         try:
             text = os.fsdecode(os.fspath(path))
         except TypeError:
-            self.flag("unresolvable", f"{path!r}")
+            self.flag("unresolvable", f"a path of type {type(path).__name__}")
             return None
         if os.path.isabs(text):
             return _collapsed(text)
@@ -326,15 +344,15 @@ class Recorder:
 
         def wrapper(path: Any, *args: Any, **kwargs: Any) -> Any:
             if not self._busy() and not isinstance(path, int):
-                self._stat(path, kwargs.get("dir_fd"), sys._getframe(1))
+                self._stat(path, kwargs.get("dir_fd"), sys._getframe().f_back)
             return original(path, *args, **kwargs)
 
         return functools.update_wrapper(wrapper, original)
 
-    def _stat(self, path: Any, dir_fd: int | None, frame: FrameType) -> None:
+    def _stat(self, path: Any, dir_fd: int | None, frame: FrameType | None) -> None:
         self._local.busy = True
         try:
-            absolute = self._absolute(path, dir_fd) if self.frames.on_stack(frame) else None
+            absolute = self._absolute(path, dir_fd) if self._counts(frame) else None
             if absolute is not None:
                 self._note(absolute, "stat")
         except Exception as exc:

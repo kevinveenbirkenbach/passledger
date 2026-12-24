@@ -8,12 +8,13 @@ from unittest import mock
 from passledger.gitfs import (
     HASH_BATCH,
     HASH_BYTES,
-    Tree,
     batches,
     ignored_paths,
+    rev,
     toplevel,
     worktree_blobs,
 )
+from passledger.tree import Tree
 from tests.repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
 
 LINKS = {
@@ -36,6 +37,9 @@ FILES = ["util/mod.py", "real/impl.py", "deep/er/keep.txt", "deep/impl.py", "imp
 class TreeTest(unittest.TestCase):
     def setUp(self):
         self.tree = Tree(dict.fromkeys(FILES, "blob"), LINKS, Path("/srv/repo"), True)
+
+    def test_a_path_no_system_call_takes_is_no_link(self):
+        self.assertEqual(self.tree.resolve("a\0b"), ("a\0b", ()))
 
     def test_resolve_follows_links_component_by_component(self):
         cases = {
@@ -196,6 +200,52 @@ class WorktreeBlobsTest(unittest.TestCase):
         repo.git("update-index", "--add", "--cacheinfo", f"160000,{head},ven{os.pathsep}dor/lib")
         repo.write({f"ven{os.pathsep}dor/lib/.git/HEAD": "nonsense\n"})
         self._assert_head_read_fails(repo)
+
+    def test_a_nested_repository_missing_an_object_fails_without_fetching_it(self):
+        for missing in ("HEAD", "HEAD^{tree}"):
+            with self.subTest(missing):
+                repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+                self.addCleanup(repo.close)
+                repo.git("init", "-q", "-b", "main", "vendor")
+                repo.write({"vendor/x.py": "X = 1\n"})
+                nested, started = ("-C", "vendor"), repo.root / "started"
+                repo.git(*nested, "add", "x.py")
+                repo.git(*nested, "commit", "-q", "-m", "x")
+                name = repo.git(*nested, "rev-parse", missing)
+                (repo.root / "vendor" / ".git" / "objects" / name[:2] / name[2:]).unlink()
+                settings = {
+                    "core.repositoryformatversion": "1",
+                    "extensions.partialClone": "origin",
+                    "remote.origin.url": str(repo.root / "vendor"),
+                    "remote.origin.promisor": "true",
+                    "remote.origin.uploadpack": f"touch {started}; false",
+                }
+                for key, value in settings.items():
+                    repo.git(*nested, "config", key, value)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    worktree_blobs(repo.root)
+                self.assertFalse(started.exists())
+
+    def test_a_failing_git_call_carries_the_reason_git_gave(self):
+        with tempfile.TemporaryDirectory() as folder:
+            outside = {"GIT_CEILING_DIRECTORIES": str(Path(folder).parent), "LC_ALL": "C"}
+            with mock.patch.dict(os.environ, outside), self.assertRaises(subprocess.CalledProcessError) as raised:
+                worktree_blobs(Path(folder))
+        self.assertIn("not a git repository", "".join(raised.exception.__notes__))
+
+    def test_a_name_a_tag_shares_with_a_branch_resolves_to_no_commit(self):
+        repo = Repo({"a.py": "A = 1\n"}, CONFIG)
+        self.addCleanup(repo.close)
+        head = repo.git("rev-parse", "HEAD")
+        repo.git("update-ref", "refs/remotes/origin/main", head)
+        repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        for name, full in {"origin/main": "refs/remotes/origin/main", "origin": "refs/remotes/origin/HEAD", "main": "refs/heads/main"}.items():
+            with self.subTest(name=name):
+                self.assertEqual(rev(repo.root, name), head)
+                repo.git("tag", name)
+                self.assertEqual([rev(repo.root, f"{name}{suffix}") for suffix in ("", "~0", "^{commit}", "@{0}")], [None] * 4)
+                self.assertEqual([rev(repo.root, one) for one in (full, f"tags/{name}", "HEAD", head)], [head] * 4)
+                repo.git("tag", "-d", name)
 
     def _assert_head_read_fails(self, repo):
         with self.assertRaises(subprocess.CalledProcessError) as raised:

@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from passledger.config import LEDGER_ENV, Config, ConfigError
 from passledger.fingerprint import ALWAYS, Fingerprinter, Inputs
 from passledger.gitfs import (
-    Tree,
     commit_blobs,
     commit_links,
     environment,
@@ -17,6 +16,7 @@ from passledger.gitfs import (
 )
 from passledger.ledger import Ledger
 from passledger.patterns import select
+from passledger.tree import Tree
 
 SUITE_ENV = "PASSLEDGER_SUITE"
 STDERR = 2

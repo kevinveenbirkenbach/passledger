@@ -1,8 +1,11 @@
+import errno
 import io
+import os
 import tempfile
 import tokenize
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from passledger.config import ConfigError
 from passledger.observe.write import write
@@ -62,6 +65,74 @@ class WriteTest(unittest.TestCase):
         left = sorted(entry.name for entry in path.parent.iterdir())
         self.assertEqual((path.stat().st_mode & 0o777, left), (0o750, ["test_x.py"]))
         self.assertEqual(declared(path), ["data/a.yml"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root may write a read-only file")
+    def test_a_file_the_user_may_not_write_is_refused_untouched(self):
+        path = self.file(b"import os\n")
+        path.chmod(0o444)
+        with self.assertRaises(PermissionError):
+            write(path, ("data/a.yml",))
+        self.assertEqual(path.read_bytes(), b"import os\n")
+
+    @unittest.skipUnless(os.geteuid() == 0, "only root may give a file to another user")
+    def test_the_file_keeps_its_owner_and_group(self):
+        path = self.file(b"import os\n")
+        try:
+            os.chown(path, 1234, 2345)
+        except OSError as exc:
+            self.skipTest(f"this root may not give a file away: {exc}")
+        write(path, ("data/a.yml",))
+        self.assertEqual((path.stat().st_uid, path.stat().st_gid), (1234, 2345))
+        self.assertEqual(declared(path), ["data/a.yml"])
+
+    def test_a_file_whose_owner_cannot_be_kept_is_refused_untouched_without_leftover(self):
+        path = self.file(b"import os\n")
+        refused = PermissionError(errno.EPERM, "Operation not permitted")
+        with mock.patch("os.fchown", side_effect=refused), self.assertRaisesRegex(PermissionError, "test_x.py"):
+            write(path, ("data/a.yml",))
+        self.assertEqual([entry.name for entry in path.parent.iterdir()], ["test_x.py"])
+        self.assertEqual(path.read_bytes(), b"import os\n")
+
+    def test_a_link_put_in_place_of_the_new_file_never_changes_the_file_it_names(self):
+        path = self.file(b"import os\n")
+        path.chmod(0o666)
+        other = path.parent / "other"
+        other.touch()
+        other.chmod(0o600)
+        created = tempfile.mkstemp
+
+        def swapped(*args, **kwargs):
+            descriptor, name = created(*args, **kwargs)
+            os.unlink(name)
+            os.symlink(other, name)
+            return descriptor, name
+
+        with mock.patch("tempfile.mkstemp", swapped):
+            write(path, ("data/a.yml",))
+        self.assertEqual(other.stat().st_mode & 0o777, 0o600)
+
+    def test_a_value_is_never_read_as_the_encoding_line(self):
+        heads = (
+            b"",
+            b"#!/usr/bin/env python3\n",
+            b"# covers: **\n",
+            b"\n# covers: **\n",
+            b"# covers: a\n# covers: b\n# coding: latin-1\n",
+            b"# covers: **\n# -*- coding: utf-8 -*-\n",
+            b"# its encoding: 'x'\n# covers: **\n",
+        )
+        for head in heads:
+            with self.subTest(head=head):
+                path = self.written(head + "X = '\N{EURO SIGN}'\n".encode(), ("data/coding=latin-1/a.yml",))
+                write(path, ("data/coding=latin-1/a.yml",))
+                self.assertEqual(tokenize.detect_encoding(io.BytesIO(path.read_bytes()).readline)[0], "utf-8")
+                self.assertEqual(path.read_bytes().count(b"coding: utf-8"), 1)
+                self.assertEqual(declared(path), ["data/coding=latin-1/a.yml"])
+
+    def test_an_encoding_line_below_a_covers_line_keeps_its_effect(self):
+        path = self.written(b"# covers: **\n# coding: latin-1\nX = 1\n", ("data/coding=utf-8/a.yml",))
+        self.assertEqual(tokenize.detect_encoding(io.BytesIO(path.read_bytes()).readline)[0], "iso-8859-1")
+        self.assertEqual(declared(path), ["data/coding=utf-8/a.yml"])
 
     def test_a_test_file_whose_name_nearly_fills_the_name_limit_is_written(self):
         path = self.named(f"test_{'x' * 242}.py", b"import os\n")

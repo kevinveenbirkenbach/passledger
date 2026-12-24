@@ -13,6 +13,16 @@ def pytest_collectreport(report: Any) -> None:
         RECORDER.collected(report)
 
 
+def pytest_runtest_logstart() -> None:
+    if RECORDER is not None:
+        RECORDER.running = True
+
+
+def pytest_runtest_logfinish() -> None:
+    if RECORDER is not None:
+        RECORDER.running = False
+
+
 def pytest_runtest_logreport(report: Any) -> None:
     if RECORDER is not None:
         RECORDER.reported(report)

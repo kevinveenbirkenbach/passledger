@@ -4,11 +4,12 @@ from pathlib import Path
 
 from passledger.config import load
 from passledger.fingerprint import Inputs, Needs
-from passledger.gitfs import Tree, worktree_blobs, worktree_links
+from passledger.gitfs import worktree_blobs, worktree_links
 from passledger.observe.propose import EVERYTHING, Proposer, reduced, rendered
 from passledger.observe.run import Recording
 from passledger.observe.write import write
 from passledger.patterns import declared, matcher
+from passledger.tree import Tree
 from tests.repo import Repo
 
 CONFIG = """

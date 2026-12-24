@@ -9,9 +9,10 @@ from typing import NamedTuple
 
 from passledger.config import Config, load
 from passledger.fingerprint import Inputs
-from passledger.gitfs import Tree, commit_blobs, commit_links, toplevel
+from passledger.gitfs import commit_blobs, commit_links, toplevel
 from passledger.patterns import matcher
 from passledger.plan import candidates
+from passledger.tree import Tree
 
 
 class Count(NamedTuple):

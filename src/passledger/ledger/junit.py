@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import os
 import posixpath
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
@@ -10,12 +11,15 @@ from dataclasses import dataclass
 from itertools import dropwhile
 from pathlib import Path, PurePosixPath
 
-FAILED = {"failure", "error", "flakyFailure", "flakyError", "rerunFailure", "rerunError"}
-NOT_PASSED = FAILED | {"skipped"}
+COUNTED = {"failure", "error"}
+FAILED = COUNTED | {"flakyFailure", "flakyError", "rerunFailure", "rerunError"}
+NOT_PASSED = FAILED | {"skipped", "warning"}
 FAILED_COUNTERS = ("failures", "errors")
 SUITES = {"testsuite", "testsuites"}
 STATE_ATTRIBUTES = ("status", "result")
 PASSING_STATES = frozenset({"", "pass", "passed", "success", "succeeded", "ok", "run"})
+COMPLETED = {"status": "run", "result": "completed"}
+FIXTURE_CLASS = re.compile(r"\(([\w.]+)\)$")
 FAILED_STATES = frozenset({"fail", "failed", "failure", "error", "errored"})
 Placed = tuple[str, ET.Element, str]
 
@@ -38,17 +42,17 @@ class _Classes:
             self.index.setdefault(_dotted(path), []).append(path)
         self.depth = max((dotted.count(".") + 1 for dotted in self.index), default=0)
 
-    def owners(self, case: ET.Element) -> list[str]:
+    def owners(self, classname: str) -> list[str]:
         """
         Args:
-            case: a test case.
+            classname: the `classname` of a test case.
 
         Returns:
-            The known files whose dotted path is its `classname` or a
+            The known files whose dotted path is that `classname` or a
             dot-separated start of it, looked up per start, so a case costs
             the depth of the deepest known file, not the number of files.
         """
-        parts = case.get("classname", "").split(".", self.depth)
+        parts = classname.split(".", self.depth)
         starts = (".".join(parts[:depth]) for depth in range(1, min(len(parts), self.depth) + 1))
         return [path for start in starts for path in self.index.get(start, [])]
 
@@ -102,7 +106,7 @@ def _place(
     case: ET.Element, parents: dict[ET.Element, ET.Element], classes: _Classes, root: Path
 ) -> tuple[str | None, bool]:
     owners = _file_owners(case, parents, root)
-    matches = classes.owners(case)
+    matches = classes.owners(case.get("classname", ""))
     by_class = max(matches, key=len) if matches else None
     ambiguous = len(matches) > 1
     if not owners:
@@ -129,13 +133,17 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         whose `classname` fits several known files counts for none of them,
         and a skipped case no single known file owns, such as an inherited
         test filed under its base file, takes the pass from every known
-        file its `file` attributes or `classname` name; one that names none,
-        such as a module-level skip, counts for nothing. A failure no known
+        file its `file` attributes, its `classname` or the class in brackets
+        at the end of its `name`, as unittest-xml-reporting writes the
+        `setUpClass` that skipped, name; one that names none, such as a
+        module-level skip of pytest, counts for nothing. A failure no known
         file owns, on a test suite itself, in its failure counters (negative
         counters count as zero), on a case placed outside `known` or on a
         case whose `file`, enclosing suite `file` and `classname` name
         different files, as for an inherited test, or whose `classname` fits
-        several known files, fails and marks failed every known file, a
+        several known files, or an `error` whose message names a teardown,
+        since pytest files that of a session or package fixture under the
+        last case of the run, fails and marks failed every known file, a
         known file no case names included, as for a collection error, and so
         does a case of a runner rooted below the repository root, whose
         relative `file` above the root names a known file after its leading
@@ -143,7 +151,9 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         `flakyError`, `rerunFailure` or `rerunError`, counts as a failure,
         and so does a `status` or `result` attribute naming one; any other
         value of either attribute than one that names a pass or a run takes
-        the pass as a skip does. A report declaring a document type is no
+        the pass as a skip does, apart from the `result` `completed` beside
+        the `status` `run`, as GoogleTest writes them for a case that ran, and so does a `warning`, with which PHPUnit
+        up to 9 marks a warned case or a class without a test. A report declaring a document type is no
         JUnit XML, so no entity it declares is ever expanded.
     """
     by_file: dict[str, FileResult] = {}
@@ -185,7 +195,7 @@ def _cases(tree: ET.ElementTree, classes: _Classes, root: Path) -> tuple[dict[st
         outcome = _outcome(case)
         owner, split = _place(case, parents, classes, root)
         stray = split or owner not in planned
-        orphan_failure |= _orphan(owner, planned, stray, outcome)
+        orphan_failure |= _orphan(owner, planned, stray, outcome) or _torn_down(case)
         if owner in planned:
             placed.append((owner, case, outcome))
             _tally(by_file.setdefault(owner, FileResult()), case, outcome)
@@ -197,6 +207,10 @@ def _cases(tree: ET.ElementTree, classes: _Classes, root: Path) -> tuple[dict[st
 
 def _orphan(owner: str | None, planned: set[str], stray: bool, outcome: str) -> bool:
     return (stray and outcome == "failed") or _misrooted(owner, planned)
+
+
+def _torn_down(case: ET.Element) -> bool:
+    return any("teardown" in child.get("message", "").lower() for child in case if child.tag == "error")
 
 
 def _tally(result: FileResult, case: ET.Element, outcome: str) -> None:
@@ -211,15 +225,17 @@ def _sum(total: float, more: float) -> float:
 
 
 def _named_by(case: ET.Element, parents: dict[ET.Element, ET.Element], classes: _Classes, root: Path) -> set[str]:
-    return (set(_file_owners(case, parents, root)) | set(classes.owners(case))) & classes.planned
+    named = [case.get("classname", ""), *FIXTURE_CLASS.findall(case.get("name", ""))]
+    return set(_file_owners(case, parents, root)).union(*map(classes.owners, named)) & classes.planned
 
 
 def _outcome(case: ET.Element) -> str:
     tags = {child.tag for child in case}
-    states = {(case.get(name) or "").strip().lower() for name in STATE_ATTRIBUTES}
-    if tags & FAILED or states & FAILED_STATES:
+    states = {name: value for name in STATE_ATTRIBUTES if (value := (case.get(name) or "").strip().lower())}
+    if tags & FAILED or FAILED_STATES.intersection(states.values()):
         return "failed"
-    return "skipped" if tags & NOT_PASSED or not states <= PASSING_STATES else "passed"
+    ran = states == COMPLETED or PASSING_STATES.issuperset(states.values())
+    return "passed" if ran and not tags & NOT_PASSED else "skipped"
 
 
 def _fail_shared_classnames(by_file: dict[str, FileResult], placed: list[Placed]) -> None:
@@ -236,7 +252,7 @@ def _fail_shared_classnames(by_file: dict[str, FileResult], placed: list[Placed]
 def _failed_suites(tree: ET.ElementTree) -> bool:
     failing: dict[ET.Element, int] = {}
     for node in reversed(list(tree.iter())):
-        own = sum(child.tag in FAILED for child in node) if node.tag == "testcase" else 0
+        own = sum(child.tag in COUNTED for child in node) if node.tag == "testcase" else 0
         failing[node] = own + sum(failing[child] for child in node)
         if node.tag in SUITES and _failed_suite(node, failing[node]):
             return True

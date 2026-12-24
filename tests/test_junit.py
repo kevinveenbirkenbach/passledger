@@ -29,6 +29,8 @@ OWNED = '<testsuite><testcase classname="tests.test_a" name="t" time="1"/></test
 ORPHANS = {
     "suite error": '<testsuite><error message="setup"/><testcase classname="tests.test_a" name="t" time="1"/></testsuite>',
     "suite counter": '<testsuite errors="1"><testcase classname="tests.test_a" name="t" time="1"/></testsuite>',
+    "suite counter beside a rerun no counter holds": '<testsuite failures="1"><testcase classname="tests.test_a" name="t" time="1"/>'
+    '<testcase classname="tests.test_b" name="t"><flakyFailure/></testcase></testsuite>',
     "unplaceable case": '<testsuite><testcase classname="tests.test_a" name="t" time="1"/>'
     '<testcase classname="elsewhere" name="t"><failure/></testcase></testsuite>',
     "case placed outside the plan": '<testsuite failures="1"><testcase classname="tests.test_a" name="t" time="1"/>'

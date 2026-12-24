@@ -18,7 +18,7 @@ from passledger.gitfs import toplevel
 from passledger.ledger import Ledger
 from passledger.ledger.junit import results
 from passledger.lint import findings
-from passledger.observe.session import lines, observe, proposed, summary
+from passledger.observe.session import lines, observe, summary, writable
 from passledger.observe.write import write
 from passledger.plan import current, plan
 
@@ -47,18 +47,23 @@ def _age(value: str) -> float:
         raise argparse.ArgumentTypeError(f"{value!r} is longer than any age passledger can count") from exc
 
 
-def _scope(root: Path, directory: Path, value: str) -> str:
+def _scope(root: Path, directory: Path, value: str) -> set[str]:
     given = directory / value
     if not given.exists():
         raise ConfigError(f"{value} does not exist")
-    for path, base in ((given.resolve(), root.resolve()), (Path(os.path.abspath(given)), root)):
-        if path.is_relative_to(base):
-            return path.relative_to(base).as_posix()
+    linked = Path(os.path.abspath(given.parent.resolve() / given.name))
+    for paths, base in (((given.resolve(), linked), root.resolve()), ((Path(os.path.abspath(given)),), root)):
+        if found := {path.relative_to(base).as_posix() for path in paths if path.is_relative_to(base)}:
+            return found
     raise ConfigError(f"{value} lies outside the repository {root}")
 
 
+def _scopes(config: Config, args: argparse.Namespace) -> list[str]:
+    return sorted(set().union(*(_scope(config.root, args.directory, value) for value in args.paths)))
+
+
 def _select(config: Config, args: argparse.Namespace) -> int:
-    scope = [_scope(config.root, args.directory, value) for value in args.paths]
+    scope = _scopes(config, args)
     ledger = Ledger(config.ledger)
     try:
         selection = plan(config, ledger, args.suite, scope, args.all)
@@ -148,13 +153,13 @@ def _lint(config: Config, _args: argparse.Namespace) -> int:
 
 
 def _observe(config: Config, args: argparse.Namespace) -> int:
-    scope = [_scope(config.root, args.directory, value) for value in args.paths]
+    scope = _scopes(config, args)
     observation = observe(config, args.suite, scope, args.check)
     found = lines(observation, args.check)
     for line in found:
         print(_shown(line))
-    for result in proposed(observation) if args.write else []:
-        write(config.root / result.test, result.values)
+    for path, values in writable(config.root, observation).items() if args.write else ():
+        write(path, values)
     print(_shown(summary(observation, args.suite, args.check)), file=sys.stderr)
     return 1 if args.check and found else 0
 
