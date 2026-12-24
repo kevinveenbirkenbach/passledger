@@ -154,7 +154,7 @@ def results(reports: Iterable[Path], known: list[str], root: Path) -> dict[str, 
         the pass as a skip does, apart from the `result` `completed` beside
         the `status` `run`, as GoogleTest writes them for a case that ran, and so does a `warning`, with which PHPUnit
         up to 9 marks a warned case or a class without a test. A report declaring a document type is no
-        JUnit XML, so no entity it declares is ever expanded.
+        JUnit XML, so no entity it declares ever reaches a result.
     """
     by_file: dict[str, FileResult] = {}
     placed: list[Placed] = []

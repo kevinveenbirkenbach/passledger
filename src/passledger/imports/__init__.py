@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import hashlib
 import sys
 from pathlib import Path, PurePosixPath
@@ -8,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from passledger.gitfs import ABSENT, GITLINK
 from passledger.imports.binaries import BINARY_SUFFIXES, Binaries
 from passledger.imports.entries import LOADED, NAMESPACE, listing
-from passledger.imports.facts import Facts
+from passledger.imports.facts import Facts, facts_of
 from passledger.imports.tree import Tree
 
 YIELDING_SOURCES = (".pyx", ".ipynb", ".c", ".cpp")
@@ -31,7 +30,7 @@ class ImportGraph:
         self.python_roots = python_roots
         self.unparsed: set[str] = set()
         self._direct: dict[tuple[str, tuple[PurePosixPath, ...]], set[str]] = {}
-        self.stored_conftests = {path for path in tree.blobs if PurePosixPath(path).name == "conftest.py"}
+        self.stored_conftests = {path for path in tree.blobs if path.endswith("conftest.py") and PurePosixPath(path).name == "conftest.py"}
         self.binaries = Binaries(tree)
         self._session_bases: list[PurePosixPath] | None = None
         self._parsed: dict[str, Facts | None] = {}
@@ -40,6 +39,8 @@ class ImportGraph:
         self.disk_sources: dict[str, str] = {}
         self._disk: dict[str, tuple[dict[str, list[str]], set[str]]] = {}
         self._module_memo: dict[tuple[PurePosixPath, tuple[str, ...]], frozenset[str]] = {}
+        self._stem_memo: dict[PurePosixPath, frozenset[str]] = {}
+        self._package_memo: dict[str, frozenset[str]] = {}
         self._at_memo: dict[tuple[PurePosixPath, tuple[str, ...]], tuple[frozenset[str], frozenset[str]]] = {}
         self._portions_memo: dict[tuple[PurePosixPath, tuple[PurePosixPath, ...]], tuple[PurePosixPath, ...]] = {}
         self._resolve_memo: dict[tuple[tuple[PurePosixPath, ...], str | None, tuple[str, ...], bool], frozenset[str]] = {}
@@ -56,23 +57,32 @@ class ImportGraph:
         return self._session_bases
 
     def _module_files(self, base: PurePosixPath, parts: list[str]) -> frozenset[str]:
-        if (key := (base, tuple(parts))) in self._module_memo:
-            return self._module_memo[key]
-        found = set()
-        for depth in range(1, len(parts) + 1):
-            stem = base.joinpath(*parts[:depth])
-            loaded = self._compiled(stem)
-            for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
-                real, passed = self.tree.resolve(candidate)
-                if real in self.tree.blobs:
-                    loaded.add(candidate)
-                else:
-                    found.update(passed)
-                    found |= self._submodule(real)
-            found |= loaded or self._foreign(stem)
-            found |= self._built(stem)
-        self._module_memo[key] = frozenset(found)
+        if (key := (base, tuple(parts))) not in self._module_memo:
+            stems = (base.joinpath(*parts[:depth]) for depth in range(1, len(parts) + 1))
+            self._module_memo[key] = frozenset().union(*(self._stem_files(stem) for stem in stems))
         return self._module_memo[key]
+
+    def _stem_files(self, stem: PurePosixPath) -> frozenset[str]:
+        if stem not in self._stem_memo:
+            directory, passed = self.tree.resolve(str(stem).rpartition("/")[0])
+            if directory is not None and self.tree.bare(directory):
+                self._stem_memo[stem] = frozenset(self._compiled(stem).union(passed, self._submodule(f"{directory}/")))
+            else:
+                self._stem_memo[stem] = self._search(stem)
+        return self._stem_memo[stem]
+
+    def _search(self, stem: PurePosixPath) -> frozenset[str]:
+        found: set[str] = set()
+        loaded = self._compiled(stem)
+        for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
+            real, passed = self.tree.resolve(candidate)
+            if real in self.tree.blobs:
+                loaded.add(candidate)
+            else:
+                found.update(passed)
+                found |= self._submodule(real)
+        found |= loaded or self._foreign(stem)
+        return frozenset(found | self._built(stem))
 
     def _built(self, stem: PurePosixPath) -> frozenset[str]:
         return self._on_disk(stem.parent, stem.name) | self._on_disk(stem, "__init__")
@@ -110,8 +120,8 @@ class ImportGraph:
         return foreign
 
     def _submodule(self, real: str | None) -> set[str]:
-        parents = PurePosixPath(real).parents if real is not None else ()
-        return {parent.as_posix() for parent in parents if parent.as_posix() in self.tree.blobs}
+        parts = (real or "").split("/")
+        return {parent for depth in range(1, len(parts)) if (parent := "/".join(parts[:depth])) in self.tree.blobs}
 
     def _compiled(self, stem: PurePosixPath) -> set[str]:
         return set().union(self.binaries.of(stem.parent, stem.name), self.binaries.of(stem, "__init__"))
@@ -192,7 +202,7 @@ class ImportGraph:
         return LOADED not in self._at(base, parts)[1] and not (inside and all(inside))
 
     def _owns(self, base: PurePosixPath, parts: tuple[str, ...], relative: bool) -> bool:
-        above = [base.joinpath(*parts[:depth]) for depth in range(1, len(parts))]
+        above = [stem for depth in range(1, len(parts)) if not self.tree.gone((stem := base.joinpath(*parts[:depth])).parent.as_posix())]
         packages = set(filter(self._regular, above))
         if any(self.tree.is_file(f"{stem}.py") for stem in above if stem not in packages):
             return False
@@ -397,22 +407,21 @@ class ImportGraph:
 
     def _scan(self, path: str, extra: tuple[PurePosixPath, ...]) -> set[str]:
         self._basedirs(path)
-        facts = self._parse(path)
-        if facts is None:
+        parsed = self._parse(path)
+        if parsed is None:
             return set()
-        if facts.opaque:
+        if parsed.opaque:
             self.unparsed.add(path)
-        deps = set().union(*(self._resolve(self._bases(path, extra, level), module, names, level > 0) for level, module, names in facts.imports))
+        deps = set().union(*(self._resolve(self._bases(path, extra, level), module, names, level > 0) for level, module, names in parsed.imports))
         deps.discard(path)
         return deps
 
     def _parse(self, path: str) -> Facts | None:
         if path not in self._parsed:
-            tree, source = self._read(path)
-            self._parsed[path] = None if tree is None else Facts.of(tree, source)
+            self._parsed[path] = self._read(path)
         return self._parsed[path]
 
-    def _read(self, path: str) -> tuple[ast.Module | None, bytes]:
+    def _read(self, path: str) -> Facts | None:
         try:
             if not (self.root / path).is_file():
                 raise FileNotFoundError(path)
@@ -420,19 +429,22 @@ class ImportGraph:
         except OSError:
             if self.tree.is_file(path) or path in self._generated:
                 self.unparsed.add(path)
-            return None, b""
+            return None
         if path in self._generated:
             self.disk_sources[path] = hashlib.sha256(source).hexdigest()
-        try:
-            return ast.parse(source), source
-        except (SyntaxError, ValueError, RecursionError, MemoryError):
+        parsed = facts_of(source)
+        if parsed is None:
             self.unparsed.add(path)
-            return None, source
+        return parsed
 
-    def _packages(self, path: str) -> set[str]:
-        parents = PurePosixPath(path).parents
-        inits = {init for parent in parents if self._loads(init := (parent / "__init__.py").as_posix())}
-        return inits.union(*(self.binaries.of(parent, "__init__") | self._on_disk(parent, "__init__") for parent in parents))
+    def _packages(self, path: str) -> frozenset[str]:
+        directory = path[: path.rfind("/") + 1]
+        if directory not in self._package_memo:
+            parents = PurePosixPath(path).parents
+            inits = frozenset(init for parent in parents if self._loads(init := (parent / "__init__.py").as_posix()))
+            compiled = (self.binaries.of(parent, "__init__") | self._on_disk(parent, "__init__") for parent in parents)
+            self._package_memo[directory] = inits.union(*compiled)
+        return self._package_memo[directory]
 
     def imported(self, test: str) -> set[str]:
         """

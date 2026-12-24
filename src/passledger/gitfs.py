@@ -145,9 +145,9 @@ def worktree_blobs(root: Path) -> dict[str, str]:
     heads = _submodule_heads(root, blobs)
     blobs |= {path: f"{entry}:{ABSENT}" for path, entry in blobs.items() if entry.startswith(f"{GITLINK}:") and path not in heads}
     untracked = {path for path in _z(_git(root, "ls-files", "-o", "--exclude-standard", "-z")) if "__pycache__" not in path.split("/")}
-    changed = sorted(set(_z(_git(root, "-c", "core.filemode=true", "ls-files", "-m", "-z"))) | untracked | _flagged(root))
+    changed = sorted(set(_z(_git(root, "-c", "core.filemode=true", "ls-files", "-d", "-m", "-z"))) | untracked | _flagged(root))
     found = _on_disk(root, changed)
-    for path in {*_z(_git(root, "ls-files", "-d", "-z")), *(set(changed) - found.keys())}:
+    for path in set(changed) - found.keys():
         blobs.pop(path, None)
     blobs |= found | heads | _heads(root, [path.rstrip("/") for path in untracked if path.endswith("/")])
     return blobs | {path: f"{blobs[path]}:{POINTER}" for path in _pointers(root) & blobs.keys()}
@@ -288,7 +288,15 @@ def worktree_links(root: Path, blobs: dict[str, str]) -> dict[str, str]:
     Returns:
         Path to the text of every symbolic link among them on disk.
     """
-    return {path: os.readlink(root / path) for path in blobs if (root / path).is_symlink()}
+    base = os.fspath(root)
+    return {path: os.readlink(file) for path in blobs if _is_link(file := os.path.join(base, path))}
+
+
+def _is_link(file: str) -> bool:
+    try:
+        return stat.S_ISLNK(os.lstat(file).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
 
 
 def commit_links(root: Path, sha: str) -> dict[str, str]:

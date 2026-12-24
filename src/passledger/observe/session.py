@@ -77,6 +77,7 @@ def observe(config: Config, suite: str, scope: list[str], check: bool) -> Observ
     tests = [test for test in candidates(config, suite, inputs.files, scope) if test.endswith(".py") and inside(config.root, config.root / test)]
     chosen = [test for test in tests if _chosen(inputs, test, check)]
     recordings = record(config, suite, chosen)
+    inputs.forget_disk()
     proposer = Proposer(inputs, recordings.values())
     results = [_result(proposer, test, recording, check) for test, recording in recordings.items()]
     ignored = sum((Counter(recording.ignored) for recording in recordings.values()), Counter())

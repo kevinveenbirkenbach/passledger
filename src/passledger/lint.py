@@ -6,7 +6,7 @@ from passledger.config import CONFIG_FILE, Config, ConfigError, inside
 from passledger.fingerprint import Inputs
 from passledger.gitfs import worktree_blobs, worktree_links
 from passledger.imports.tree import Tree
-from passledger.patterns import declared, matching, misspelled, reasoned, select, text
+from passledger.patterns import matching, select, text
 
 
 def _text(config: Config, path: str) -> str:
@@ -64,35 +64,47 @@ def mirror_findings(config: Config, files: set[str]) -> list[str]:
     return findings
 
 
-def covers_findings(config: Config, files: set[str]) -> list[str]:
+def suite_tests(config: Config, inputs: Inputs) -> list[str]:
     """
     Args:
         config: the repository's configuration.
-        files: every path of the working tree.
+        inputs: the inputs of the working tree.
+
+    Returns:
+        The test files of any suite that reach a file inside the repository, sorted.
+    """
+    globs = {glob for suite in config.suites.values() for glob in suite.tests}
+    return [test for test in select(globs, inputs.files) if inside(config.root, config.root / test)]
+
+
+def covers_findings(inputs: Inputs, tests: list[str]) -> list[str]:
+    """
+    Args:
+        inputs: the inputs of the working tree.
+        tests: the files `suite_tests` lists.
 
     Returns:
         One line per `covers:` value of any suite's test that matches no file,
         and per line of such a test that names `covers:` but is no directive.
     """
     findings = []
-    ordered = sorted(files)
-    tests = select({glob for suite in config.suites.values() for glob in suite.tests}, files)
-    for test in (test for test in tests if inside(config.root, config.root / test)):
+    for test in tests:
         findings += [
             f"{test}:{number}: names covers: but is no directive; write a recognised prefix, covers: and its values on one line"
-            for number in misspelled(config.root / test)
+            for number in inputs.covers(test).misspelled
         ]
-        for value in declared(config.root / test):
-            if next(matching((value,), ordered), None) is None:
+        for value in inputs.covers(test).values():
+            if not inputs.matches((value,)):
                 findings.append(f"{test}: covers: {value} matches no file")
     return findings
 
 
-def self_findings(config: Config, inputs: Inputs) -> list[str]:
+def self_findings(config: Config, inputs: Inputs, tests: list[str]) -> list[str]:
     """
     Args:
         config: the repository's configuration.
         inputs: the inputs of the working tree.
+        tests: the files `suite_tests` lists.
 
     Returns:
         One line per test file of any suite whose `covers:` values, globs and
@@ -100,12 +112,10 @@ def self_findings(config: Config, inputs: Inputs) -> list[str]:
         counts, the links it passes and the file it reaches included, unless
         `self-exempt` matches its text, sorted by test file.
     """
-    globs = {glob for suite in config.suites.values() for glob in suite.tests}
     return [
         f"{test}: covers: names only the test itself, which always counts; name the files it reads or imports"
-        for test in select(globs, inputs.files)
-        if inside(config.root, config.root / test)
-        and (values := tuple(declared(config.root / test)))
+        for test in tests
+        if (values := tuple(inputs.covers(test).values()))
         and (matched := set(inputs.matches(values)))
         and matched <= inputs.tree.inputs({test})
         and not (config.self_exempt is not None and config.self_exempt.search(_text(config, test)))
@@ -116,17 +126,11 @@ def _matches_nothing(values: tuple[str, ...], ordered: tuple[str, ...]) -> bool:
     return next(matching(values, ordered), None) is None
 
 
-def _defaults(config: Config, inputs: Inputs) -> dict[str, tuple[str, ...]]:
-    globs = {glob for suite in config.suites.values() for glob in suite.tests}
-    tests = (test for test in select(globs, inputs.files) if inside(config.root, config.root / test) and not declared(config.root / test))
-    return {test: values for test in tests if (values := inputs.patterns(test))}
-
-
-def default_findings(config: Config, inputs: Inputs) -> list[str]:
+def default_findings(inputs: Inputs, tests: list[str]) -> list[str]:
     """
     Args:
-        config: the repository's configuration.
         inputs: the inputs of the working tree.
+        tests: the files `suite_tests` lists.
 
     Returns:
         One line per test file of any suite without `covers:` whose first
@@ -134,7 +138,7 @@ def default_findings(config: Config, inputs: Inputs) -> list[str]:
         once per distinct set of inputs by a check that stops at the first
         match, sorted by test file.
     """
-    defaults = _defaults(config, inputs)
+    defaults = {test: values for test in tests if not inputs.covers(test).values() and (values := inputs.patterns(test))}
     empty = {values: _matches_nothing(values, inputs.ordered) for values in set(defaults.values())}
     return [
         f"{test}: its default rule's inputs {' '.join(values)} match no file; fix the rule or declare covers:"
@@ -143,11 +147,12 @@ def default_findings(config: Config, inputs: Inputs) -> list[str]:
     ]
 
 
-def require_findings(config: Config, inputs: Inputs) -> list[str]:
+def require_findings(config: Config, inputs: Inputs, tests: list[str]) -> list[str]:
     """
     Args:
         config: the repository's configuration.
         inputs: the inputs of the working tree.
+        tests: the test files of every suite, sorted.
 
     Returns:
         One line per test file of a suite with `require-covers` whose
@@ -159,8 +164,8 @@ def require_findings(config: Config, inputs: Inputs) -> list[str]:
     globs = {glob for suite in config.suites.values() if suite.require_covers for glob in suite.tests}
     return [
         f"{test}: its inputs select every file; declare the files it reads in covers:, or covers: ** reason: <why>"
-        for test in select(globs, inputs.files)
-        if inside(config.root, config.root / test) and inputs.selects_every(inputs.patterns(test)) and not reasoned(config.root / test)
+        for test in select(globs, tests)
+        if inputs.selects_every(inputs.patterns(test)) and not inputs.covers(test).reasoned()
     ]
 
 
@@ -226,5 +231,6 @@ def findings(config: Config) -> list[str]:
     tracked = worktree_blobs(config.root)
     inputs = Inputs(config, Tree(tracked, worktree_links(config.root, tracked), config.root, True))
     found = root_findings(config, inputs) + global_findings(config, inputs) + mirror_findings(config, inputs.files)
-    found += covers_findings(config, inputs.files) + self_findings(config, inputs)
-    return found + default_findings(config, inputs) + require_findings(config, inputs)
+    tests = suite_tests(config, inputs)
+    found += covers_findings(inputs, tests) + self_findings(config, inputs, tests)
+    return found + default_findings(inputs, tests) + require_findings(config, inputs, tests)

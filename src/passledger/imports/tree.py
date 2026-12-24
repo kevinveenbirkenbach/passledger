@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 SYMLINK_DEPTH = 40
 
@@ -11,8 +12,29 @@ def _parts(path: str) -> list[str]:
     return [part for part in path.split("/") if part not in ("", ".")]
 
 
-def _reached(done: list[str], outside: list[str] | None, links: int) -> str | None:
-    return "/".join(done) if outside is None and links <= SYMLINK_DEPTH else None
+class Position(NamedTuple):
+    """
+    Args:
+        done: the components of the path reached inside the tree.
+        outside: those of the path reached outside the repository; None inside.
+        passed: the links of the tree passed on the way.
+        hops: how many other links were passed; beyond `SYMLINK_DEPTH` once a
+            `..` after no directory stopped the walk.
+    """
+
+    done: list[str]
+    outside: list[str] | None
+    passed: tuple[str, ...]
+    hops: int
+
+    def stopped(self) -> bool:
+        return len(self.passed) + self.hops > SYMLINK_DEPTH
+
+    def reached(self) -> str | None:
+        return None if self.stopped() or self.outside is not None else "/".join(self.done)
+
+
+START = Position([], None, (), 0)
 
 
 @dataclass
@@ -34,6 +56,9 @@ class Tree:
     _dirs: dict[str, list[str]] = field(default_factory=dict, init=False, repr=False)
     _real: PurePosixPath = field(default_factory=PurePosixPath, init=False, repr=False)
     _resolved: dict[str, tuple[str | None, tuple[str, ...]]] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _positions: dict[str, Position] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _linked: dict[str, bool] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _bare: dict[str, bool] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self._real = PurePosixPath(os.path.realpath(self.root))
@@ -61,46 +86,49 @@ class Tree:
             outside the repository, passes more than 40 links, outside ones
             included, or meets a `..` after a component that is no directory,
             neither in the tree nor, for a tree on disk, on disk, as the
-            kernel stops there. Each path resolves once per Tree, so the
-            filesystem counts as it was at the first call.
+            kernel stops there. Each path resolves once per Tree, and the way
+            to the directory holding it is walked once until `forget_disk`, so
+            the filesystem counts as it was at the first call.
         """
         if path not in self._resolved:
             self._resolved[path] = self._follow(path)
         return self._resolved[path]
 
     def _follow(self, path: str) -> tuple[str | None, tuple[str, ...]]:
-        pending = _parts(path)
-        done: list[str] = []
-        passed: list[str] = []
-        outside: list[str] | None = None
-        hops = 0
-        while pending and len(passed) + hops <= SYMLINK_DEPTH:
-            part = pending.pop(0)
-            if part == ".." and not self._is_dir(done, outside):
-                return None, tuple(passed)
-            if outside is not None:
-                outside, back, hop = self._outside(outside, part)
-            else:
-                done, outside, back, hop = self._inside(done, part, passed)
-            hops += hop
-            pending[:0] = back
-        return _reached(done, outside, len(passed) + hops), tuple(passed)
+        directory, _, name = path.rpartition("/")
+        if directory not in self._positions:
+            self._positions[directory] = self._advance(START, _parts(directory))
+        position = self._advance(self._positions[directory], _parts(name))
+        return position.reached(), position.passed
 
-    def _inside(
-        self, done: list[str], part: str, passed: list[str]
-    ) -> tuple[list[str], list[str] | None, list[str], int]:
+    def _advance(self, position: Position, pending: list[str]) -> Position:
+        while pending and not position.stopped():
+            part = pending.pop(0)
+            if part == ".." and not self._is_dir(position.done, position.outside):
+                return position._replace(hops=SYMLINK_DEPTH + 1)
+            position, back = self._step(position, part)
+            pending[:0] = back
+        return position
+
+    def _step(self, position: Position, part: str) -> tuple[Position, list[str]]:
+        if position.outside is not None:
+            outside, back, hop = self._outside(position.outside, part)
+            return position._replace(outside=outside, hops=position.hops + hop), back
+        return self._inside(position, part)
+
+    def _inside(self, position: Position, part: str) -> tuple[Position, list[str]]:
+        done, _, passed, hops = position
         if part == "..":
-            return (done[:-1], None, [], 0) if done else (done, list(self._real.parts[1:-1]), [], 0)
+            return Position(done[:-1], None if done else list(self._real.parts[1:-1]), passed, hops), []
         here = "/".join([*done, part])
         if here in self.links:
-            passed.append(here)
-            target, hop = self.links[here], 0
+            passed, target = (*passed, here), self.links[here]
         elif (untracked := self._untracked_link(here)) is not None:
-            target, hop = untracked, 1
+            hops, target = hops + 1, untracked
         else:
-            return [*done, part], None, [], 0
+            return Position([*done, part], None, passed, hops), []
         rooted = target.startswith("/")
-        return ([] if rooted else done), ([] if rooted else None), _parts(target), hop
+        return Position([] if rooted else done, [] if rooted else None, passed, hops), _parts(target)
 
     def _is_dir(self, done: list[str], outside: list[str] | None) -> bool:
         if outside is None:
@@ -108,12 +136,23 @@ class Tree:
         return os.path.isdir(PurePosixPath("/", *outside))
 
     def _untracked_link(self, path: str) -> str | None:
-        if not self.disk or path in self.blobs or path in self._dirs:
+        if not self.disk or path in self.blobs or path in self._dirs or not self._may_hold_link(path.rpartition("/")[0]):
             return None
         try:
             return os.readlink(self.root / path)
         except (OSError, ValueError):
             return None
+
+    def _may_hold_link(self, directory: str) -> bool:
+        if directory not in self._linked:
+            try:
+                with os.scandir(self.root / directory) as entries:
+                    self._linked[directory] = any(entry.is_symlink() for entry in entries)
+            except (FileNotFoundError, NotADirectoryError, ValueError):
+                self._linked[directory] = False
+            except OSError:
+                self._linked[directory] = True
+        return self._linked[directory]
 
     def _outside(self, position: list[str], part: str) -> tuple[list[str] | None, list[str], int]:
         if part == "..":
@@ -125,6 +164,37 @@ class Tree:
             return [*position, part], [], 0
         target = os.readlink(step)
         return ([] if target.startswith("/") else position), _parts(target), 1
+
+    def bare(self, directory: str) -> bool:
+        """
+        Args:
+            directory: a repository-relative path that passes no link, as
+                `resolve` returns it.
+
+        Returns:
+            Whether the tree holds no path beneath it and, for a tree on
+            disk, nothing exists there, judged once until `forget_disk`.
+        """
+        if directory not in self._bare:
+            on_disk = self.disk and os.path.lexists(self.root / directory)
+            self._bare[directory] = directory not in self._dirs and not on_disk
+        return self._bare[directory]
+
+    def gone(self, directory: str) -> bool:
+        """
+        Args:
+            directory: a repository-relative path, possibly passing links.
+
+        Returns:
+            Whether it leads to a place in the repository that is `bare`.
+        """
+        real, _ = self.resolve(directory)
+        return real is not None and self.bare(real)
+
+    def forget_disk(self) -> None:
+        self._positions.clear()
+        self._linked.clear()
+        self._bare.clear()
 
     def is_file(self, path: str) -> bool:
         """

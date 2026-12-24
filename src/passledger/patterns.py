@@ -29,6 +29,23 @@ class Directive(NamedTuple):
     reason: str
 
 
+class Covers(NamedTuple):
+    """
+    Args:
+        directives: every directive line of a file, in order.
+        misspelled: the lines `misspelled` names.
+    """
+
+    directives: list[Directive]
+    misspelled: list[int]
+
+    def values(self) -> list[str]:
+        return [value for directive in self.directives for value in directive.values]
+
+    def reasoned(self) -> bool:
+        return any(directive.reason for directive in self.directives)
+
+
 def glob_regex(pattern: str) -> re.Pattern[str]:
     """
     Args:
@@ -136,18 +153,21 @@ def declared(path: Path) -> list[str]:
         is read as UTF-8, or as UTF-16 or UTF-32 when it starts with their
         byte order mark, and a UTF-8 byte order mark is dropped.
     """
-    return [value for directive in directives(path) for value in directive.values]
+    return covers(path).values()
 
 
-def directives(path: Path) -> list[Directive]:
+def covers(path: Path) -> Covers:
     """
     Args:
         path: a test file in any language, read as `declared` reads it.
 
     Returns:
-        Every directive line of the file, in order, with its values and reason.
+        What its lines declare and misspell, from one read of the file; only
+        a line that holds `cover` in any case can do either.
     """
-    return [_directive(match) for match in map(DIRECTIVE.match, _lines(path)) if match]
+    named = [(number, line.rstrip("\r\n")) for number, line in enumerate(lines(text(path)), 1) if "cover" in line.lower()]
+    directives = [_directive(match) for _, line in named if (match := DIRECTIVE.match(line))]
+    return Covers(directives, [number for number, line in named if _misspells(line)])
 
 
 def reasoned(path: Path) -> bool:
@@ -158,7 +178,7 @@ def reasoned(path: Path) -> bool:
     Returns:
         Whether a directive line of it gives a reason after `reason:`.
     """
-    return any(directive.reason for directive in directives(path))
+    return covers(path).reasoned()
 
 
 def misspelled(path: Path) -> list[int]:
@@ -177,11 +197,11 @@ def misspelled(path: Path) -> list[int]:
         holding `nocheck: covers`, such as a YAML or JavaScript fixture's
         `covers:` key, is never named.
     """
-    return [
-        number
-        for number, line in enumerate(_lines(path), 1)
-        if NEAR_MISS.match(line) and not _declares(line) and not NOT_A_DIRECTIVE.search(line)
-    ]
+    return covers(path).misspelled
+
+
+def _misspells(line: str) -> bool:
+    return NEAR_MISS.match(line) is not None and not _declares(line) and not NOT_A_DIRECTIVE.search(line)
 
 
 def _declares(line: str) -> bool:
@@ -217,10 +237,6 @@ def lines(text: str) -> list[str]:
         tab, NEL or a Unicode line or paragraph separator.
     """
     return LINE.findall(text)
-
-
-def _lines(path: Path) -> list[str]:
-    return [line.rstrip("\r\n") for line in lines(text(path))]
 
 
 def _encoding(data: bytes) -> str:

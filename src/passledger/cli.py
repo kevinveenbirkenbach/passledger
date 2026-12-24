@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import io
 import json
 import os
@@ -228,9 +229,14 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(errors="surrogateescape")
+    collecting = gc.isenabled()
+    gc.disable()
     try:
         config = load(toplevel(args.directory))
         return args.handler(config, args)
     except (ConfigError, OSError, ParseError, CalledProcessError, sqlite3.Error) as exc:
         print(f"passledger: {_shown(_message(exc))}", file=sys.stderr)
         return 2
+    finally:
+        if collecting:
+            gc.enable()
