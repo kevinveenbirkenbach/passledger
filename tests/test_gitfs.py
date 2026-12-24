@@ -14,7 +14,7 @@ from passledger.gitfs import (
     toplevel,
     worktree_blobs,
 )
-from passledger.tree import Tree
+from passledger.imports.tree import Tree
 from tests.repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
 
 LINKS = {

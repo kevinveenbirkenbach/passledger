@@ -10,8 +10,8 @@ from typing import NamedTuple
 from passledger import __version__
 from passledger.config import CONFIG_FILE, Config
 from passledger.imports import ImportGraph
+from passledger.imports.tree import Tree
 from passledger.patterns import declared, matching
-from passledger.tree import Tree
 
 ALWAYS = "always-"
 PYTEST_CONFIGURATIONS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")

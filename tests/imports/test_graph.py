@@ -6,8 +6,8 @@ from pathlib import Path
 from passledger.config import load
 from passledger.fingerprint import Inputs
 from passledger.imports import ImportGraph
+from passledger.imports.tree import Tree
 from passledger.plan import candidates
-from passledger.tree import Tree
 from tests.repo import CONFIG, Repo
 
 FILES = {

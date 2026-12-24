@@ -9,7 +9,7 @@ from passledger.gitfs import ABSENT, GITLINK
 from passledger.imports.binaries import BINARY_SUFFIXES, Binaries
 from passledger.imports.entries import LOADED, NAMESPACE, listing
 from passledger.imports.facts import Facts
-from passledger.tree import Tree
+from passledger.imports.tree import Tree
 
 YIELDING_SOURCES = (".pyx", ".ipynb", ".c", ".cpp")
 HOOK_SOURCES = (".pyw", ".hy", *YIELDING_SOURCES)

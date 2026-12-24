@@ -12,7 +12,7 @@ from passledger.fingerprint import PYTEST_CONFIGURATIONS, Inputs
 from passledger.gitfs import (
     ignored_paths,
 )
-from passledger.tree import Tree
+from passledger.imports.tree import Tree
 from tests.imports.test_graph import FILES, LINKS, SHARED, SHARED_LINKS
 from tests.repo import CONFIG, Repo
 

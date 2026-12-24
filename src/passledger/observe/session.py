@@ -7,11 +7,11 @@ from typing import NamedTuple
 from passledger.config import Config, inside
 from passledger.fingerprint import Inputs, Needs
 from passledger.gitfs import worktree_blobs, worktree_links
+from passledger.imports.tree import Tree
 from passledger.observe.propose import Proposer, Requirement, reduced, rendered
 from passledger.observe.run import Recording, record
 from passledger.patterns import reasoned
 from passledger.plan import candidates
-from passledger.tree import Tree
 
 EVERY_FILE = ("**",)
 

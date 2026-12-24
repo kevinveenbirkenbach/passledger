@@ -5,8 +5,8 @@ import os
 from passledger.config import CONFIG_FILE, Config, ConfigError, inside
 from passledger.fingerprint import Inputs
 from passledger.gitfs import worktree_blobs, worktree_links
+from passledger.imports.tree import Tree
 from passledger.patterns import declared, matching, misspelled, reasoned, select, text
-from passledger.tree import Tree
 
 
 def _text(config: Config, path: str) -> str:

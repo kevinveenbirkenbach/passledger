@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from passledger.imports.entries import fold, module_names
-from passledger.tree import Tree
+from passledger.imports.tree import Tree
 
 BINARY_SUFFIXES = {".so", ".pyd", ".pyc"}
 

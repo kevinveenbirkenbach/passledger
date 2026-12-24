@@ -14,9 +14,9 @@ from passledger.gitfs import (
     worktree_blobs,
     worktree_links,
 )
+from passledger.imports.tree import Tree
 from passledger.ledger import Ledger
 from passledger.patterns import select
-from passledger.tree import Tree
 
 SUITE_ENV = "PASSLEDGER_SUITE"
 STDERR = 2
