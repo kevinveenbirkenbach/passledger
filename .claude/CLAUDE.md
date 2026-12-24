@@ -2,7 +2,7 @@
 
 ## Always 📌
 
-- [settings.json](.claude/settings.json) names the commands no agent runs. Do
+- [settings.json](settings.json) names the commands no agent runs. Do
   not try a refused command another way.
 - The maintainer merges and releases.
 
