@@ -271,7 +271,7 @@ def _relative(root: Path, text: str) -> str | None:
 
 def _pythonpath(root: Path) -> list[tuple[str, str | None]]:
     value = os.environ.get(PYTHONPATH)
-    return [(entry, _relative(root, entry)) for entry in value.split(os.pathsep)] if value else []
+    return [(entry, _relative(root, os.path.abspath(entry))) for entry in value.split(os.pathsep)] if value else []
 
 
 def _addopt(root: Path, token: str) -> str:

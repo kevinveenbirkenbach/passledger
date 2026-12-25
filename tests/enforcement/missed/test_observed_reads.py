@@ -8,10 +8,16 @@ from tests.observe.fixtures import CONFIG, DATA, HEADER, observed, search_path
 from tests.repo import Repo
 
 PLUGIN = """
+import os
 import shutil
 import threading
 
 import pytest
+
+
+def look(path, done):
+    os.stat(path)
+    done.release()
 
 
 def pytest_collection_finish(session):
@@ -36,7 +42,7 @@ THREADS = {
     "pool_stat": f"from concurrent.futures import ThreadPoolExecutor\n\n\ndef test_pool_stat():\n    with ThreadPoolExecutor() as pool:\n        assert list(pool.map(os.path.getsize, [{A}]))\n",
     "to_thread": f"import asyncio\n\n\ndef test_to_thread():\n    assert asyncio.run(asyncio.to_thread({A}.read_text))\n",
     "target": f'import shutil\nimport threading\n\n\ndef test_target(tmp_path):\n    thread = threading.Thread(target=shutil.copyfile, args=({A}, tmp_path / "b"))\n    thread.start()\n    thread.join()\n',
-    "bare": f"import _thread\nimport time\n\n\ndef test_bare():\n    _thread.start_new_thread(os.stat, ({A},))\n    time.sleep(0.2)\n",
+    "bare": f"import _thread\n\nimport copying\n\n\ndef test_bare():\n    done = _thread.allocate_lock()\n    done.acquire()\n    _thread.start_new_thread(copying.look, ({A}, done))\n    assert done.acquire(timeout=60)\n",
 }
 PROCESS = (
     "import subprocess\nimport threading\n\n\ndef test_process():\n"

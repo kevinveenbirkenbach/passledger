@@ -43,12 +43,20 @@ class AbsolutePythonPathTest(unittest.TestCase):
         alias.symlink_to(self.repo.root)
         self.repo.write({"lib/src/app.py": "", "lib/v1/app.py": ""})
         (self.repo.root / "link").symlink_to("lib/v1")
-        for entry, root in ((f"{self.repo.root}/link/../src", "link/../src"), (f"{alias}/link", "link")):
+        for entry, root, variable in ((f"{self.repo.root}/link/../src", "link/../src", "src"), (f"{alias}/link", "link", "link")):
             with self.subTest(entry):
                 self.configure("[tool.pytest]", entry)
                 self.assertEqual(load(self.repo.root).python_roots, (".", root))
                 with mock.patch.dict(os.environ, {"PYTHONPATH": entry}):
-                    self.assertEqual(load(self.repo.root).relative_env[0], ("PYTHONPATH", root))
+                    self.assertEqual(load(self.repo.root).relative_env[0], ("PYTHONPATH", variable))
+
+    def test_two_dots_behind_a_link_in_pythonpath_drop_the_link_as_python_does(self):
+        self.repo.write({"lib/src/app.py": "", "lib/v1/app.py": ""})
+        (self.repo.root / "link").symlink_to("lib/v1")
+        with mock.patch.dict(os.environ, {"PYTHONPATH": f"{self.repo.root}/link/../src"}):
+            self.repo.pass_selected()
+            self.repo.write({"src/app.py": "X = 1\n"})
+            self.assertEqual(self.repo.select(), ["tests/test_a.py"])
 
     def test_an_absolute_entry_outside_the_repository_is_none(self):
         for entry in (os.path.dirname(self.repo.root), f"{self.repo.root}/../elsewhere"):

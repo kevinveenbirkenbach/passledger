@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.6.0] - 2026-12-24
+
+Changed:
+
+- Lint: a *global* value that matches no file is a finding
+- Lint: a *python-roots* entry that holds no file is a finding
+- Record: a report that declares a document type is refused
+- Select: some tests run once more, since the base proves less
+
+Fixed:
+
+- Select: an ignored *conftest.py* or package file counts as an input
+- Select: namespace packages and modules that hide a standard one count
+- Select: a linked test path and an absolute *pythonpath* entry count
+- Select: a submodule or LFS file that is not checked out counts as absent
+- Select: a base name that several refs carry is no base
+- Select: 33 s instead of 58 s for the largest suite of *infinito-nexus/core*
+- Lint: 3.6 s instead of 10.8 s for *infinito-nexus/core*
+- Record: no pass beside a failed teardown, a skipped class or a warning
+- Record: flaky and rerun failures count as failures
+- Observe: reads in threads, in plugin fixtures and of certificates count
+- Observe: *--write* keeps owner, group, mode and encoding of a file
+- Observe: a reason names the program of a call, never its data
+- Git: a nested repository is read from disk only
+- Git: an error carries the reason git gave
+
+Upgrade notes:
+
+- Drop every *global* value that matches no file, or *lint* fails
+- Name the base by its full ref, such as *refs/remotes/origin/main*
+- Every test runs once after the update, since the version is an input
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): selection, reports, speed
+
 ## [0.5.0] - 2026-12-20
 
 Added:
