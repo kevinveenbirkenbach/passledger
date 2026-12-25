@@ -7,7 +7,6 @@
       "Bash(docker build*)",
       "Bash(docker push*)",
       "Bash(docker run *)",
-      "Bash(git commit*)",
       "Edit(**/.claude/*.json)",
       "Write(**/.claude/*.json)"
     ],
