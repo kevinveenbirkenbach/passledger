@@ -43,7 +43,12 @@ class AbsolutePythonPathTest(unittest.TestCase):
         alias.symlink_to(self.repo.root)
         self.repo.write({"lib/src/app.py": "", "lib/v1/app.py": ""})
         (self.repo.root / "link").symlink_to("lib/v1")
-        for entry, root, variable in ((f"{self.repo.root}/link/../src", "link/../src", "src"), (f"{alias}/link", "link", "link")):
+        cases = (
+            (f"{self.repo.root}/link/../src", "link/../src", "src"),
+            (f"{alias}/link", "link", "link"),
+            (f"{self.repo.root}/../{self.repo.root.name}/src", "src", "src"),
+        )
+        for entry, root, variable in cases:
             with self.subTest(entry):
                 self.configure("[tool.pytest]", entry)
                 self.assertEqual(load(self.repo.root).python_roots, (".", root))
@@ -57,6 +62,24 @@ class AbsolutePythonPathTest(unittest.TestCase):
             self.repo.pass_selected()
             self.repo.write({"src/app.py": "X = 1\n"})
             self.assertEqual(self.repo.select(), ["tests/test_a.py"])
+
+    def test_the_base_proves_no_entry_through_a_link_that_led_elsewhere(self):
+        proven = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "main"\nbase-proof = "true"\n', 1)
+        files = {"src/app.py": "", "lib/a.txt": "", "old/src/app.py": "", "old/deep/a.txt": "", "tests/test_a.py": "import app\n"}
+        cases = ((True, "self/src", "old", "."), (False, "self/src", "old", "."), (False, "self/../src", "old/deep", "lib"))
+        for variable, entry, before, after in cases:
+            with self.subTest(variable=variable, entry=entry):
+                repo = Repo(files, proven)
+                self.addCleanup(repo.close)
+                path, link = f"{repo.root}/{entry}", repo.root / "self"
+                repo.write({"pyproject.toml": proven if variable else f"{proven}\n[tool.pytest]\npythonpath = ['{path}']\n"})
+                link.symlink_to(before)
+                repo.commit("link")
+                with mock.patch.dict(os.environ, {"PYTHONPATH": path} if variable else {}):
+                    self.assertEqual(repo.select(), [])
+                    link.unlink()
+                    link.symlink_to(after)
+                    self.assertEqual(repo.select(), ["tests/test_a.py"])
 
     def test_an_absolute_entry_outside_the_repository_is_none(self):
         for entry in (os.path.dirname(self.repo.root), f"{self.repo.root}/../elsewhere"):

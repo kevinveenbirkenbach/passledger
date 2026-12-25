@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.6.0] - 2026-12-24
+## [0.6.0] - 2026-12-25
 
 Changed:
 
@@ -30,7 +30,8 @@ Upgrade notes:
 
 - Drop every *global* value that matches no file, or *lint* fails
 - Name the base by its full ref, such as *refs/remotes/origin/main*
-- Every test runs once after the update, since the version is an input
+- A pass from 0.5.0 no longer counts; a proven base still skips tests
+- Run *select --suite NAME --all* once for a full run after the update
 
 Contributors:
 

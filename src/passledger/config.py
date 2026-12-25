@@ -260,9 +260,10 @@ def _same(one: Path, other: Path) -> bool:
 
 def _relative(root: Path, text: str) -> str | None:
     path = Path.cwd() / text
+    steps = (path, *path.parents)
     try:
-        for base in (path, *path.parents):
-            if _same(base, root) and (".." not in path.relative_to(base).parts or inside(root, path)):
+        for base in reversed(steps):
+            if _same(base, root) and (".." not in path.relative_to(base).parts or all(inside(root, step) for step in steps if step.is_relative_to(base))):
                 return path.relative_to(base).as_posix()
         return within(root, path)
     except (OSError, RuntimeError):
