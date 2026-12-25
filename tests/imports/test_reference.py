@@ -10,9 +10,9 @@ from pathlib import Path, PurePosixPath
 from passledger.config import load
 from passledger.fingerprint import PYTEST_CONFIGURATIONS, Inputs
 from passledger.gitfs import (
-    Tree,
     ignored_paths,
 )
+from passledger.imports.tree import Tree
 from tests.imports.test_graph import FILES, LINKS, SHARED, SHARED_LINKS
 from tests.repo import CONFIG, Repo
 
@@ -60,6 +60,10 @@ def _reference(target: Path) -> tuple:
     )
 
 
+def _files(paths):
+    return {path for path in paths if PurePosixPath(path).name != "__path__"}
+
+
 def _answers(version, side, paths, hardened):
     """
     Args:
@@ -69,6 +73,8 @@ def _answers(version, side, paths, hardened):
         paths: the files to query.
         hardened: the files later releases count on purpose and 0.1.2 did not:
             pytest configuration files and git-ignored Python sources on disk.
+            The `__path__` of a folder an import names, which 0.1.2 did not
+            count either, is left out of every answer.
 
     Returns:
         per path its direct imports, its closure and its `Inputs.of` patterns
@@ -80,14 +86,14 @@ def _answers(version, side, paths, hardened):
     inputs = inputs_type(load_config(side[2]), tree_type(*side))
     answers = []
     for path in paths:
-        closure = inputs.graph.closure(path, path)
+        closure = _files(inputs.graph.closure(path, path))
         needs = inputs.of(path)
         answers.append(
             (
-                sorted(inputs.graph.direct(path, ())),
+                sorted(_files(inputs.graph.direct(path, ()))),
                 sorted(closure),
                 needs.patterns,
-                sorted(set(needs.own) - hardened),
+                sorted(_files(needs.own) - hardened),
                 needs.parsed if not closure & hardened else None,
             )
         )

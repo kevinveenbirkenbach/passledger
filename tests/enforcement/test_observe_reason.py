@@ -19,4 +19,4 @@ class ObserveReasonTest(unittest.TestCase):
         self.addCleanup(repo.close)
         with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
             observation = observed(repo, False)
-        self.assertEqual(([result.test for result in observation.results], observation.passed_over), (["tests/test_wide.py"], 1))
+        self.assertEqual(([result.test for result in observation.results], observation.passed_over), (["tests/test_wide.py"], ("tests/test_reasoned.py",)))

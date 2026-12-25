@@ -9,9 +9,9 @@ from typing import NamedTuple
 
 from passledger import __version__
 from passledger.config import CONFIG_FILE, Config
-from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
-from passledger.patterns import declared, matching
+from passledger.imports.tree import Tree
+from passledger.patterns import Covers, covers, matching
 
 ALWAYS = "always-"
 PYTEST_CONFIGURATIONS = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
@@ -37,8 +37,10 @@ class Inputs:
         self.ordered = tuple(sorted(self.files))
         self.sources = self._mirror_sources()
         self.graph = ImportGraph(config.root, tree, config.python_roots)
+        self._expanded: dict[str, set[str]] = {}
         self._matches: dict[tuple[str, ...], tuple[str, ...]] = {}
         self._every: dict[tuple[str, ...], bool] = {}
+        self._covers: dict[str, Covers] = {}
         self._needs: dict[str, Needs] = {}
 
     def _mirror_sources(self) -> dict[str, list[str]]:
@@ -55,12 +57,17 @@ class Inputs:
             values: globs or `re:` expressions.
 
         Returns:
-            The sorted tree paths they match, computed once per values, with
-            everything a symbolic link among them reaches.
+            The sorted tree paths they match, each value read against the
+            tree once, with everything a symbolic link among them reaches.
         """
         if values not in self._matches:
-            self._matches[values] = tuple(sorted(self.tree.inputs(set(matching(values, self.ordered)))))
+            self._matches[values] = tuple(sorted(set().union(*(self._expand(value) for value in values))))
         return self._matches[values]
+
+    def _expand(self, value: str) -> set[str]:
+        if value not in self._expanded:
+            self._expanded[value] = self.tree.inputs(set(matching((value,), self.ordered)))
+        return self._expanded[value]
 
     def selects_every(self, values: tuple[str, ...]) -> bool:
         """
@@ -76,6 +83,22 @@ class Inputs:
             self._every[values] = bool(values) and self.files <= set(self.matches(values))
         return self._every[values]
 
+    def covers(self, test: str) -> Covers:
+        """
+        Args:
+            test: a repository-relative test file.
+
+        Returns:
+            What its lines declare and misspell, read from disk once until `forget_disk`.
+        """
+        if test not in self._covers:
+            self._covers[test] = covers(self.config.root / test)
+        return self._covers[test]
+
+    def forget_disk(self) -> None:
+        self._covers.clear()
+        self.tree.forget_disk()
+
     def patterns(self, test: str) -> tuple[str, ...]:
         """
         Args:
@@ -86,7 +109,7 @@ class Inputs:
             inputs: its `covers:` values, or those of the first matching
             default rule when it declares none, sorted.
         """
-        values = declared(self.config.root / test)
+        values = self.covers(test).values()
         if not values:
             values = next((expanded for rule in self.config.defaults if (expanded := rule.expand(test))), ())
         return tuple(sorted(set(values)))
@@ -126,7 +149,7 @@ class Inputs:
                 own |= roots.union(*(self.graph.closure(root, test) for root in roots))
             parsed = not own & self.graph.unparsed
             if test.endswith(".py"):
-                own |= self.graph.stored_compiled | _pytest_configurations(test)
+                own |= self.graph.binaries.stored | _pytest_configurations(test)
             found = self.tree.inputs(own) | (own & self.graph.disk_sources.keys())
             self._needs[test] = Needs(self.patterns(test), tuple(sorted(found)), parsed)
         return self._needs[test]

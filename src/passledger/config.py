@@ -259,19 +259,20 @@ def _same(one: Path, other: Path) -> bool:
 
 
 def _relative(root: Path, text: str) -> str | None:
-    path = Path(os.path.abspath(text))
-    if path.is_relative_to(root):
-        return path.relative_to(root).as_posix()
+    path = Path.cwd() / text
+    steps = (path, *path.parents)
     try:
-        real, base = path.resolve(), root.resolve()
+        for base in reversed(steps):
+            if _same(base, root) and (".." not in path.relative_to(base).parts or all(inside(root, step) for step in steps if step.is_relative_to(base))):
+                return path.relative_to(base).as_posix()
+        return within(root, path)
     except (OSError, RuntimeError):
         return None
-    return real.relative_to(base).as_posix() if real.is_relative_to(base) else None
 
 
 def _pythonpath(root: Path) -> list[tuple[str, str | None]]:
     value = os.environ.get(PYTHONPATH)
-    return [(entry, _relative(root, entry)) for entry in value.split(os.pathsep)] if value else []
+    return [(entry, _relative(root, os.path.abspath(entry))) for entry in value.split(os.pathsep)] if value else []
 
 
 def _addopt(root: Path, token: str) -> str:
@@ -293,11 +294,17 @@ def _relative_env(root: Path) -> tuple[tuple[str, str], ...]:
     return ((PYTHONPATH, os.pathsep.join(entries)), (ADDOPTS, _addopts(root)))
 
 
+def _pytest_root(root: Path, entry: str) -> str | None:
+    if Path(entry).is_absolute():
+        return _relative(root, entry)
+    return entry if inside(root, root / entry) else None
+
+
 def _python_roots(table: dict, root: Path, pytest_paths: tuple[str, ...]) -> tuple[str, ...]:
     roots = _strings(table, "python-roots")
     if any(Path(entry).is_absolute() or not inside(root, root / entry) for entry in roots):
         raise ConfigError("[tool.passledger] python-roots must be repository-relative directories inside the repository")
-    added = (str(entry) for entry in pytest_paths if not Path(str(entry)).is_absolute() and inside(root, root / str(entry)))
+    added = (relative for entry in pytest_paths if (relative := _pytest_root(root, str(entry))) is not None)
     variable = (relative for _, relative in _pythonpath(root) if relative is not None)
     return tuple(dict.fromkeys([*(roots or (".",)), *added, *variable]))  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
 

@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from passledger.gitfs import Tree
 from passledger.imports import ImportGraph
+from passledger.imports.tree import Tree
 
 CHANGING = {
     "match_class.py": "import sys\nimport types\nmatch sys:\n    case types.ModuleType(path=entries):\n        entries.insert(0, 'extras')\n",

@@ -4,7 +4,8 @@ from pathlib import Path
 
 from passledger.config import load
 from passledger.fingerprint import Inputs, Needs
-from passledger.gitfs import Tree, worktree_blobs, worktree_links
+from passledger.gitfs import worktree_blobs, worktree_links
+from passledger.imports.tree import Tree
 from passledger.observe.propose import EVERYTHING, Proposer, reduced, rendered
 from passledger.observe.run import Recording
 from passledger.observe.write import write

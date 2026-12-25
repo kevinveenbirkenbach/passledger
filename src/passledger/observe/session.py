@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from collections import Counter
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from passledger.config import Config, inside
 from passledger.fingerprint import Inputs, Needs
-from passledger.gitfs import Tree, worktree_blobs, worktree_links
+from passledger.gitfs import worktree_blobs, worktree_links
+from passledger.imports.tree import Tree
 from passledger.observe.propose import Proposer, Requirement, reduced, rendered
 from passledger.observe.run import Recording, record
 from passledger.patterns import reasoned
@@ -47,7 +48,7 @@ class Observation(NamedTuple):
 
     results: list[Result]
     ignored: Counter[str]
-    passed_over: int
+    passed_over: tuple[str, ...]
 
 
 def observe(config: Config, suite: str, scope: list[str], check: bool) -> Observation:
@@ -76,10 +77,11 @@ def observe(config: Config, suite: str, scope: list[str], check: bool) -> Observ
     tests = [test for test in candidates(config, suite, inputs.files, scope) if test.endswith(".py") and inside(config.root, config.root / test)]
     chosen = [test for test in tests if _chosen(inputs, test, check)]
     recordings = record(config, suite, chosen)
+    inputs.forget_disk()
     proposer = Proposer(inputs, recordings.values())
     results = [_result(proposer, test, recording, check) for test, recording in recordings.items()]
     ignored = sum((Counter(recording.ignored) for recording in recordings.values()), Counter())
-    return Observation(results, ignored, len(tests) - len(chosen))
+    return Observation(results, ignored, tuple(test for test in tests if test not in recordings))
 
 
 def _chosen(inputs: Inputs, test: str, check: bool) -> bool:
@@ -132,6 +134,26 @@ def proposed(observation: Observation) -> list[Result]:
     return [result for result in observation.results if not result.reasons and result.values != EVERY_FILE]
 
 
+def writable(root: Path, observation: Observation) -> dict[Path, tuple[str, ...]]:
+    """
+    Args:
+        root: the repository root.
+        observation: what `observe` found while proposing.
+
+    Returns:
+        The values `--write` declares, by file: one that several observed
+        test paths reach through links takes the values of all of them, and
+        none while one of them has no narrower proposal or was passed over.
+    """
+    narrower = proposed(observation)
+    values: dict[Path, set[str]] = {}
+    for result in narrower:
+        values.setdefault((root / result.test).resolve(), set()).update(result.values)
+    unobserved = [result.test for result in observation.results if result not in narrower]
+    kept = {(root / test).resolve() for test in (*unobserved, *observation.passed_over)}
+    return {path: tuple(sorted(found)) for path, found in values.items() if path not in kept}
+
+
 def lines(observation: Observation, check: bool) -> list[str]:
     """
     Args:
@@ -179,4 +201,4 @@ def summary(observation: Observation, suite: str, check: bool) -> str:
         head = f"observed {len(results)} test files: {len(proposed(observation))} narrower proposals, {unrecordable} unrecordable"
     probes = ", ".join(f"{label} {count}" for label, count in sorted(observation.ignored.items()))
     ignored = f"{sum(observation.ignored.values())} ignored probe events" + (f" ({probes})" if probes else "")
-    return f"passledger: {suite}: {head}, {observation.passed_over} passed over; {ignored}"
+    return f"passledger: {suite}: {head}, {len(observation.passed_over)} passed over; {ignored}"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 from typing import NamedTuple
 
 IMPORT_PATH_NAMES = (
@@ -21,7 +22,34 @@ PACKAGE_PATH_READERS = {"iter_modules"}
 BINDING_NODES = (ast.Name, ast.arg, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal)
 PATH_MODULES = {"sys", "site"}
 PATH_ATTRIBUTES = {"path", "__dict__", "__getattribute__", "__setattr__", "__delattr__", "main", "venv"}
-Walked = list[tuple[ast.AST, list[str]]]
+
+
+class Walked(NamedTuple):
+    """
+    Args:
+        nodes: every node of a syntax tree that has fields, breadth first,
+            with the strings its fields hold.
+        text: all those strings, joined by NUL, which no name searched for holds.
+    """
+
+    nodes: list[tuple[ast.AST, list[str]]]
+    text: str
+
+    @classmethod
+    def of(cls, tree: ast.Module) -> Walked:
+        found: list[ast.AST] = [tree]
+        nodes = []
+        for node in found:
+            strings = []
+            for name in node._fields:
+                value = getattr(node, name, None)
+                for item in value if isinstance(value, list) else (value,):
+                    if isinstance(item, str):
+                        strings.append(item)
+                    elif isinstance(item, ast.AST) and item._fields:
+                        found.append(item)
+            nodes.append((node, strings))
+        return cls(nodes, "\0".join(text for _, strings in nodes for text in strings))
 
 
 class Facts(NamedTuple):
@@ -47,15 +75,32 @@ class Facts(NamedTuple):
             Everything `ImportGraph.direct` reads from the file, from one walk
             of the tree.
         """
-        walked = [(node, _strings(node)) for node in ast.walk(tree)]
+        walked = Walked.of(tree)
         plugins = _plugins(walked, source)
         imports = [*_imports(walked), *((0, name, ()) for name in plugins or [])]
         return cls(tuple(dict.fromkeys(imports)), plugins is None or _changes_import_path(walked))
 
 
+@functools.cache
+def facts_of(source: bytes) -> Facts | None:
+    """
+    Args:
+        source: the bytes of a Python file.
+
+    Returns:
+        Its facts, or None when Python cannot parse it; the same bytes are
+        parsed once, however many files and trees hold them.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    return Facts.of(tree, source)
+
+
 def _imports(walked: Walked) -> list[tuple[int, str | None, tuple[str, ...]]]:
     imports = []
-    for node, _ in walked:
+    for node, _ in walked.nodes:
         if isinstance(node, ast.Import):
             imports += [(0, alias.name, ()) for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -64,15 +109,24 @@ def _imports(walked: Walked) -> list[tuple[int, str | None, tuple[str, ...]]]:
 
 
 def _changes_import_path(walked: Walked) -> bool:
-    named = (text for node, strings in walked if not isinstance(node, BINDING_NODES) for text in strings)
-    if any(name in text for text in named for name in IMPORT_PATH_NAMES):
+    if _names_import_path(walked) or _uses_package_path(walked):
         return True
-    return _uses_package_path(walked) or any(_reaches_path_module(node) for node, _ in walked)
+    return any(name in walked.text for name in PATH_MODULES) and any(_reaches_path_module(node) for node, _ in walked.nodes)
+
+
+def _names_import_path(walked: Walked) -> bool:
+    names = [name for name in IMPORT_PATH_NAMES if name in walked.text]
+    if not names:
+        return False
+    named = (text for node, strings in walked.nodes if not isinstance(node, BINDING_NODES) for text in strings)
+    return any(name in text for text in named for name in names)
 
 
 def _uses_package_path(walked: Walked) -> bool:
+    if PACKAGE_PATH not in walked.text:
+        return False
     reads = _package_path_reads(walked)
-    for node, strings in walked:
+    for node, strings in walked.nodes:
         if _is_package_path(node):
             if id(node) not in reads:
                 return True
@@ -87,7 +141,7 @@ def _is_package_path(node: ast.AST) -> bool:
 
 def _package_path_reads(walked: Walked) -> set[int]:
     reads: set[int] = set()
-    for node, _ in walked:
+    for node, _ in walked.nodes:
         if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
             reads.add(id(node.iter))
         elif isinstance(node, ast.Call) and _reads_package_path(node.func):
@@ -154,17 +208,12 @@ def _plugin_names(value: ast.expr | None) -> list[str] | None:
     return [name.strip() for spec in specs for name in spec.split(",") if name.strip()]
 
 
-def _strings(node: ast.AST) -> list[str]:
-    values = (value for _, field in ast.iter_fields(node) for value in (field if isinstance(field, list) else [field]))
-    return [value for value in values if isinstance(value, str)]
-
-
 def _mentions(walked: Walked, name: str) -> int:
-    return sum(name in text for _, strings in walked for text in strings)
+    return sum(name in text for _, strings in walked.nodes for text in strings) if name in walked.text else 0
 
 
 def _methods(walked: Walked, name: str) -> int:
-    classes = (node for node, _ in walked if isinstance(node, ast.ClassDef))
+    classes = (node for node, _ in walked.nodes if isinstance(node, ast.ClassDef))
     functions = (item for cls in classes for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)))
     return sum(function.name == name for function in functions)
 
@@ -174,8 +223,9 @@ def _defines_getattr(walked: Walked) -> bool:
 
 
 def _plain_assigns(walked: Walked, source: bytes) -> list[ast.Assign | ast.AnnAssign] | None:
-    assigns = [node for node, _ in walked if _assigns_plugins(node)]
-    counts = {source.count(b"pytest_plugins"), _mentions(walked, "pytest_plugins")}
+    mentions = _mentions(walked, "pytest_plugins")
+    assigns = [node for node, _ in walked.nodes if _assigns_plugins(node)] if mentions else []
+    counts = {source.count(b"pytest_plugins"), mentions}
     return assigns if counts == {len(assigns)} and not _defines_getattr(walked) else None
 
 
