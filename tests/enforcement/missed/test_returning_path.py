@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,6 +82,31 @@ class ReturningPathTest(unittest.TestCase):
         repo.pass_selected()
         self.assertEqual(repo.select(), [])
         repo.write({"new/src/app.py": "V = 3\n"})
+        self.assertEqual(repo.select(), ["tests/test_a.py"])
+
+    def test_a_folder_an_entry_leaves_the_repository_through_is_an_input(self):
+        entries = ("gate/../../{name}/src", "{root}/gate/../../{name}/src", "gate/../../{outside}/back/src", "gate/../../{outside}/home/src")
+        for entry in entries:
+            with self.subTest(entry):
+                repo = self.layout(entry)
+                home = self.outside / "home"
+                home.unlink(missing_ok=True)
+                home.symlink_to(repo.root.resolve())
+                (repo.root / "v").symlink_to("v1")
+                repo.write({"gate/keep.txt": ""})
+                repo.commit("gate")
+                self.assertEqual(repo.select(), [])
+                shutil.rmtree(repo.root / "gate")
+                self.assertEqual(repo.select(), ["tests/test_a.py"])
+
+    def test_the_target_of_the_last_link_python_follows_is_an_input(self):
+        repo = self.layout("../{outside}/link1")
+        for number in range(1, 40):
+            (self.outside / f"link{number}").symlink_to(f"link{number + 1}")
+        (self.outside / "link40").symlink_to(f"../{repo.root.name}/src")
+        repo.commit("links")
+        self.assertEqual(repo.select(), [])
+        repo.write({"src/app.py": "V = 3\n"})
         self.assertEqual(repo.select(), ["tests/test_a.py"])
 
     def test_an_entry_without_a_link_is_shortened(self):

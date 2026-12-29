@@ -7,7 +7,7 @@ import string
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from itertools import takewhile
+from itertools import groupby, takewhile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -275,6 +275,20 @@ def _relative(root: Path, text: str) -> str | None:
         return None
 
 
+def _stays(root: Path, steps: Sequence[Path]) -> list[Path]:
+    """
+    Args:
+        root: the repository root.
+        steps: a path and the folders above it, the highest first.
+
+    Returns:
+        Each stretch of the way that lies inside the repository, relative to
+        the step it enters by.
+    """
+    groups = [list(group) for within_root, group in groupby(steps, lambda step: inside(root, step)) if within_root]
+    return [group[-1].relative_to(group[0]) for group in groups]
+
+
 def _entry(root: Path, text: str) -> str | None:
     """
     Args:
@@ -282,22 +296,24 @@ def _entry(root: Path, text: str) -> str | None:
         text: a folder of the import path, relative to the root or absolute.
 
     Returns:
-        The folder relative to the root, without the way that leads into the
-        repository and from there on as it is written, so each link of the
-        repository on it stays, also one that leads out of it now; None when
-        it never enters the repository.
+        The folder relative to the root, without the parts of the way that
+        lie outside the repository and else as it is written, so each folder
+        and link of the repository on it stays, also a link that leads out of
+        it now; None when it does not end in the repository.
     """
-    path = Path.cwd() / root / text
-    for _ in range(LINKS):
+    path, stays = Path.cwd() / root / text, []
+    for _ in range(LINKS + 1):
         steps = (*reversed(path.parents), path)
         plain = tuple(takewhile(lambda step: not os.path.islink(step), steps))
-        entered = tuple(takewhile(lambda step: inside(root, step), reversed(plain)))
-        if entered:
-            return path.relative_to(entered[-1]).as_posix()
+        if inside(root, plain[-1]):
+            return Path(*stays, *_stays(root, plain), path.relative_to(plain[-1])).as_posix()
         if len(plain) == len(steps):
             return None
         link = steps[len(plain)]
-        path = link.parent / os.readlink(link) / path.relative_to(link)
+        target = os.readlink(link)
+        if os.path.isabs(target):
+            stays += _stays(root, plain)
+        path = link.parent / target / path.relative_to(link)
     return None
 
 
