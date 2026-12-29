@@ -18,6 +18,8 @@ def test_links():
     assert (ROOT / "build/out/b.yml").read_text()
 """
 
+READ = '    assert (ROOT / "build/out/pointer.yml").read_text()\n    (ROOT / "build/current.yml").unlink()\n    (ROOT / "build/out").unlink()\n'
+GONE = {READ: "", READ + '    (ROOT / "build/out").symlink_to("../tests")\n': " tests/**"}
 MOVED = Path(__file__).with_name("_moved_link.py")
 
 
@@ -34,6 +36,15 @@ class DiskAfterTheRunTest(unittest.TestCase):
         repo.commit("links to files a build makes")
         with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
             self.assertEqual(repo.run("observe", "--suite", "unit")[1], "tests/test_links.py: covers: data/a.yml data/b.yml\n")
+
+    def test_a_file_read_through_a_link_that_is_gone_after_the_run_is_an_input(self):
+        for change, wider in GONE.items():
+            with self.subTest(change):
+                repo = self.repo({".gitignore": ".ledger/\nbuild/\n__pycache__/\n", "tests/test_links.py": HEADER + LINKS + change})
+                (repo.root / "data/pointer.yml").symlink_to("b.yml")
+                repo.commit("stored link")
+                with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
+                    self.assertEqual(repo.run("observe", "--suite", "unit")[1], f"tests/test_links.py: covers: data/a.yml data/b.yml data/pointer.yml{wider}\n")
 
     def assert_observed(self, header, argv, expected):
         repo = self.repo({"other/a.yml": "o: 1\n", "tests/test_link.py": header + MOVED.read_text()})

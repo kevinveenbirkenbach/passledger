@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 
 from passledger.observe.certificates import audit_certificates
 from passledger.observe.frames import Frames
+from passledger.observe.links import Links, steps
 from passledger.observe.probes import allowed
 from passledger.patterns import REASON
 
@@ -43,7 +44,6 @@ EVENTS = frozenset({"open"}) | LISTINGS | SQLITE | PROCESSES | SCOPES
 UNWRITABLE = re.compile(r"[\s\ud800-\udfff]")
 IMPORT_FRAMES = ("<frozen importlib", "<frozen zipimport")
 DETAILS = 5
-LINK_HOPS = 40
 DETAIL_LENGTH = 300
 
 
@@ -91,6 +91,7 @@ class Recorder:
         self._main: int | None = None
         self.running = False
         self._original: dict[str, Callable[..., Any]] = {name: getattr(os, name) for name in (*STATS, "open")}
+        self.links = Links(self.frames, self._real, self._original["readlink"])
 
     @classmethod
     def from_environment(cls) -> Recorder | None:
@@ -138,18 +139,22 @@ class Recorder:
 
     def _note(self, absolute: str, kind: str) -> None:
         relative = self.frames.relative(absolute)
-        if relative is None:
+        ways = list(self.links.ways(absolute))
+        if relative is None and not ways:
             relative = self.frames.relative(os.path.normpath(absolute))
-        if relative is None:
-            relative = self._entered(absolute)
         if relative is not None:
             self._noted(relative, kind)
+        for way in ways:
+            self._keep(way, kind)
 
     def _noted(self, relative: str, kind: str) -> None:
         scope = self._holding() if kind in SCOPED else None
         if scope is not None and scope.globs and not self._linked(relative):
             scope.notes.append((relative, kind))
             return
+        self._keep(relative, kind)
+
+    def _keep(self, relative: str, kind: str) -> None:
         with self._lock:
             self.accesses.setdefault(relative, set()).add(kind)
 
@@ -200,32 +205,6 @@ class Recorder:
         for pattern in rejected:
             self.flag("glob", f"{pattern!r} at {where}")
         return () if rejected else tuple(patterns)
-
-    def _entered(self, absolute: str) -> str | None:
-        pending = _steps(absolute)
-        head, hops = "/", 0
-        while pending and hops <= LINK_HOPS:
-            part = pending.pop(0)
-            if part == "..":
-                head = os.path.dirname(head)
-                continue
-            candidate = os.path.join(head, part)
-            if self.frames.relative(candidate) is not None:
-                return self.frames.relative(_collapsed("/".join((candidate, *pending))))
-            target = self._link(candidate)
-            if target is None:
-                head = candidate
-                continue
-            hops += 1
-            pending[:0] = _steps(target)
-            head = "/" if target.startswith("/") else head
-        return None
-
-    def _link(self, path: str) -> str | None:
-        try:
-            return self._original["readlink"](path)
-        except OSError:
-            return None
 
     def _busy(self) -> bool:
         return getattr(self._local, "busy", False)
@@ -455,7 +434,7 @@ def _caller(frame: FrameType | None) -> FrameType | None:
 
 
 def _collapsed(path: str) -> str:
-    return "/" + "/".join(part for part in path.split("/") if part not in ("", "."))
+    return "/" + "/".join(steps(path))
 
 
 def _glob(pattern: Any) -> bool:
@@ -463,9 +442,6 @@ def _glob(pattern: Any) -> bool:
         return False
     return not UNWRITABLE.search(pattern) and not {".", ".."} & set(pattern.split("/"))
 
-
-def _steps(path: str) -> list[str]:
-    return [part for part in path.split("/") if part not in ("", ".")]
 
 
 def _reads(mode: Any, flags: Any) -> bool:

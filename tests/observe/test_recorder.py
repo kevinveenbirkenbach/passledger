@@ -112,6 +112,8 @@ BODIES = {
     "glob_absolute": body("glob_absolute", *scoped('("/data/*.yml",)', LIST_DATA)),
     "glob_dotdot": body("glob_dotdot", *scoped('("data/../lib/*.py",)', LIST_DATA)),
     "glob_linked": body("glob_linked", *scoped(YAML, LIST_DATA, 'assert os.listdir(ROOT / "hop")')),
+    "returning_hop": body("returning_hop", 'assert open(f"/usr/..{ROOT}/hop/../a.yml").read()'),
+    "glob_returning": body("glob_returning", *scoped(YAML, 'assert os.listdir(ROOT / ".." / ROOT.name / "data")')),
     "glob_linked_back": body("glob_linked_back", *scoped(YAML, 'assert os.listdir(ROOT / "alias" / ".." / "data")')),
     "glob_resumed": (
         f"def found():\n    {START.format(NESTED_YAML)}\n    yield 1\n    yield {LIST_NESTED[len('assert '):]}\n    {END}\n\n\n"
@@ -296,6 +298,12 @@ class RecorderTest(unittest.TestCase):
 
     def test_a_listing_through_a_link_inside_a_glob_scope_records_as_usual(self):
         self.assertEqual(self.proposal("glob_linked"), ["data/*.yml", "data/nested/**", "hop"])
+
+    def test_a_link_behind_an_entry_without_a_link_is_an_input(self):
+        self.assertEqual(self.proposal("returning_hop"), ["data/a.yml", "hop"])
+
+    def test_a_listing_that_leaves_the_repository_and_returns_without_a_link_is_proposed_as_the_glob(self):
+        self.assertEqual(self.proposal("glob_returning"), ["data/*.yml"])
 
     def test_a_listing_through_a_link_that_a_later_dot_dot_leaves_records_as_usual(self):
         self.assertIn("alias", self.proposal("glob_linked_back"))
