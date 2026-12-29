@@ -1,5 +1,6 @@
 import os
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from passledger.config import load
@@ -17,6 +18,8 @@ def test_links():
     assert (ROOT / "build/out/b.yml").read_text()
 """
 
+MOVED = Path(__file__).with_name("_moved_link.py")
+
 
 class DiskAfterTheRunTest(unittest.TestCase):
     def repo(self, files):
@@ -31,6 +34,21 @@ class DiskAfterTheRunTest(unittest.TestCase):
         repo.commit("links to files a build makes")
         with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
             self.assertEqual(repo.run("observe", "--suite", "unit")[1], "tests/test_links.py: covers: data/a.yml data/b.yml\n")
+
+    def assert_observed(self, header, argv, expected):
+        repo = self.repo({"other/a.yml": "o: 1\n", "tests/test_link.py": header + MOVED.read_text()})
+        (repo.root / "report.yml").symlink_to("build/out/a.yml")
+        repo.commit("link into a build folder")
+        (repo.root / "build").mkdir()
+        (repo.root / "build/out").symlink_to("../data")
+        with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
+            self.assertEqual(repo.run("observe", "--suite", "unit", *argv)[:2], (0, expected))
+
+    def test_a_stored_link_counts_where_it_leads_after_the_run(self):
+        self.assert_observed("", (), "tests/test_link.py: covers: other/a.yml report.yml\n")
+
+    def test_a_covers_line_counts_what_its_link_reaches_after_the_run(self):
+        self.assert_observed("# covers: report.yml\n", ("--check",), "")
 
     def test_covers_lines_are_read_again(self):
         repo = self.repo({"tests/test_a.py": "# covers: data/a.yml\n"})

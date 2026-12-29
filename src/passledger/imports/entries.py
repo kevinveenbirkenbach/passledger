@@ -1,10 +1,54 @@
 from __future__ import annotations
 
+import functools
 import os
+import sys
+import sysconfig
+from importlib.machinery import BuiltinImporter, FrozenImporter, PathFinder
 from pathlib import Path
 
 NAMESPACE = "namespace"
 LOADED = "loaded"
+PURE = sysconfig.get_path("stdlib")
+NATIVE = os.path.join(sys.base_exec_prefix, sys.platlibdir, os.path.basename(PURE), "lib-dynload")
+LIBRARY = (PURE, NATIVE, os.path.join(PURE, "lib-dynload"), os.path.join(sys.base_exec_prefix, "DLLs"))
+
+
+@functools.cache
+def in_library(name: str) -> bool:
+    """
+    Args:
+        name: a module name without a dot.
+
+    Returns:
+        Whether the standard library of this Python holds it: the list of
+        its names is the same on every platform, so it also names modules
+        this Python lacks, such as `msvcrt` outside Windows. Only the places
+        of the library are asked, so a file on the path of passledger itself,
+        such as one of the repository under `python -m passledger`, neither
+        joins the library nor hides a module of it.
+    """
+    if name not in sys.stdlib_module_names:
+        return False
+    spec = BuiltinImporter.find_spec(name) or FrozenImporter.find_spec(name) or PathFinder.find_spec(name, LIBRARY)
+    return spec is not None and spec.origin is not None
+
+
+@functools.cache
+def library_modules(package: str) -> tuple[tuple[str, ...], ...]:
+    """
+    Args:
+        package: a folder name.
+
+    Returns:
+        The names, below it, of the modules beneath the package of that name
+        in the standard library, none for `test`, the tests of the library
+        itself: the list of its names leaves them out.
+    """
+    if not in_library(package):
+        return ()
+    top = Path(PURE, package)
+    return tuple(path.relative_to(top).with_suffix("").parts for path in sorted(top.rglob("*.py")))
 
 
 def fold(directory: str) -> str:
@@ -32,9 +76,9 @@ def listing(directory: Path) -> tuple[dict[str, list[str]], set[str]]:
 
     Returns:
         Each module name to the files in it Python loads for the name, and
-        the names of its directories that are identifiers; an entry that
-        cannot be stat'ed, such as a looping link, counts as absent, and so
-        does every entry of a directory that cannot be read.
+        the names of its directories; an entry that cannot be stat'ed, such
+        as a looping link, counts as absent, and so does every entry of a
+        directory that cannot be read.
     """
     modules: dict[str, list[str]] = {}
     packages: set[str] = set()
@@ -47,7 +91,7 @@ def listing(directory: Path) -> tuple[dict[str, list[str]], set[str]]:
             is_dir, is_file = entry.is_dir(), entry.is_file()
         except OSError:
             continue
-        if is_dir and entry.name.isidentifier():
+        if is_dir:
             packages.add(entry.name)
         elif is_file:
             for name in module_names(entry.name):

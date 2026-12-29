@@ -93,6 +93,15 @@ class WriteTest(unittest.TestCase):
         self.assertEqual([entry.name for entry in path.parent.iterdir()], ["test_x.py"])
         self.assertEqual(path.read_bytes(), b"import os\n")
 
+    def test_a_system_whose_files_have_no_owner_keeps_the_mode(self):
+        path = self.file(b"import os\n")
+        path.chmod(0o750)
+        with mock.patch("os.fchown"), mock.patch("os.supports_fd", set()):
+            del os.fchown
+            write(path, ("data/a.yml",))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o750)
+        self.assertEqual(declared(path), ["data/a.yml"])
+
     def test_a_link_put_in_place_of_the_new_file_never_changes_the_file_it_names(self):
         path = self.file(b"import os\n")
         path.chmod(0o666)

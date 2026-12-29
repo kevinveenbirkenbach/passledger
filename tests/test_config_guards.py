@@ -135,10 +135,11 @@ class ConfigGuardTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("must be a git ref", err)
 
-    def test_a_null_byte_in_a_python_root_or_a_base_proof_exits_2(self):
+    def test_a_null_byte_in_a_python_root_a_base_or_a_base_proof_exits_2(self):
         proof = '[tool.passledger]\nbase = "main"\nbase-proof = "tr\\u0000ue"\n'
         configs = {
             "python-roots": CONFIG.replace('python-roots = ["."]', 'python-roots = ["sr\\u0000c"]'),
+            "base": CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "ma\\u0000in"\nbase-proof = "true"\n'),
             "pythonpath": CONFIG + '\n[tool.pytest.ini_options]\npythonpath = ["sr\\u0000c"]\n',
             "base-proof": CONFIG.replace("[tool.passledger]\n", proof, 1),
         }

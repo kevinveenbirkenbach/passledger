@@ -115,6 +115,20 @@ class Repo:
         selected = self.select("--plan", str(plan))
         self.run("record", "--suite", "unit", "--plan", str(plan), str(self.junit("unit.xml", dict.fromkeys(selected, True))))
 
+    def select_after(self, change: dict[str, str]) -> list[str]:
+        """
+        Args:
+            change: the files written once every test passed.
+
+        Returns:
+            what `select` lists then; before the change it lists none.
+        """
+        self.pass_selected()
+        before = self.select()
+        assert before == [], before
+        self.write(change)
+        return self.select()
+
     def junit(self, name: str, cases: dict[str, bool]) -> Path:
         rows = []
         for path, ok in cases.items():

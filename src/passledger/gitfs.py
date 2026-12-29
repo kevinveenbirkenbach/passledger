@@ -6,8 +6,8 @@ import os
 import re
 import stat
 import subprocess
-from collections.abc import Iterator
-from pathlib import Path
+from collections.abc import Iterator, Set
+from pathlib import Path, PurePosixPath
 
 REGULAR = "100644"
 EXECUTABLE = "100755"
@@ -199,7 +199,8 @@ def _strayed(repository: Path, env: dict[str, str]) -> str:
     Returns:
         Every submodule inside it, at any depth, that is not at the commit
         its HEAD records, as text to follow that HEAD: empty when all are;
-        one whose path passes a link counts as not checked out.
+        one whose path passes a link, or lies beneath another one its HEAD
+        records, counts as not checked out.
     """
     own = {**env, "GIT_DIR": os.fspath(repository / ".git")}
     listed = _quiet(repository, own, "ls-tree", "-r", "-z", "HEAD")
@@ -207,10 +208,15 @@ def _strayed(repository: Path, env: dict[str, str]) -> str:
         raise _unreadable(repository, listed)
     entries = (entry.split("\t", 1) for entry in _z(os.fsdecode(listed.stdout)))
     recorded = {path: f"{GITLINK}:{meta.split()[2]}" for meta, path in entries if meta.startswith(GITLINK)}
-    real = Path(os.path.realpath(repository))
-    kept = {path: entry for path, entry in recorded.items() if os.path.realpath(real / path) == os.path.join(real, path)}
-    found = dict.fromkeys(recorded, ABSENT) | _submodule_heads(repository, kept)
+    placed = {path: recorded[path] for path in _placed(repository, recorded.keys())}
+    found = dict.fromkeys(recorded, ABSENT) | _submodule_heads(repository, placed)
     return "".join(f":{path}={found[path]}" for path, entry in recorded.items() if found[path] != entry)
+
+
+def _placed(repository: Path, recorded: Set[str]) -> list[str]:
+    real = Path(os.path.realpath(repository))
+    direct = [path for path in recorded if recorded.isdisjoint(map(str, PurePosixPath(path).parents))]
+    return [path for path in direct if os.path.realpath(real / path) == f"{real}/{path}".replace("/", os.sep)]
 
 
 def _head(repository: Path, env: dict[str, str]) -> str:
@@ -324,9 +330,8 @@ def rev(root: Path, ref: str) -> str | None:
         ref: a revision, such as a branch or a commit id.
 
     Returns:
-        The id of the commit it names, or None when it names none, or when
-        several refs carry its name, since git would then take a tag for the
-        branch.
+        The id of the commit it names, or None when it names none or when
+        several refs carry its name.
     """
     name = SUFFIX.split(ref, maxsplit=1)[0]
     names = {f"refs/{name}", f"refs/tags/{name}", f"refs/heads/{name}", f"refs/remotes/{name}", f"refs/remotes/{name}/HEAD"}

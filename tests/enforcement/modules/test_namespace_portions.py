@@ -31,8 +31,9 @@ class NamespacePortionsTest(unittest.TestCase):
 
     def test_a_package_with_an_initializer_has_no_other_portion(self):
         files = {"a/ns/__init__.py": "", "a/ns/x.py": "from .y import V\n", "a/ns/y.py": "V = 1\n", "b/ns/y.py": "V = 1\n"}
-        repo = Repo(files | {"tests/test_a.py": "import ns\n"}, CONFIG.format(extra='python-roots = ["a"]'))
+        repo = Repo(files | {"tests/test_a.py": "from ns.x import V\n"}, CONFIG.format(extra='python-roots = ["a", "b"]'))
         self.addCleanup(repo.close)
         repo.pass_selected()
+        self.assertEqual(repo.select(), [])
         repo.write({"b/ns/y.py": "V = 2\n"})
         self.assertEqual(repo.select(), [])

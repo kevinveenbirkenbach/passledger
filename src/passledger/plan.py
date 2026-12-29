@@ -86,7 +86,10 @@ def _proves(config: Config, suite: str, sha: str) -> bool:
 
 
 def _base(config: Config, suite: str) -> Fingerprinter | None:
-    sha = rev(config.root, config.base) if config.base else None
+    try:
+        sha = rev(config.root, config.base) if config.base else None
+    except ValueError as exc:
+        raise ConfigError(f"git cannot read the base {config.base!r}: {exc}") from exc
     if not sha or not config.base_proof or not _proves(config, suite, sha):
         return None
     return _fingerprinter(config, suite, Tree(commit_blobs(config.root, sha), commit_links(config.root, sha), config.root, False))
