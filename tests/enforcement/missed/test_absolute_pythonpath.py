@@ -1,10 +1,11 @@
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from passledger.config import load
+from passledger.config import ConfigError, load
 from tests.repo import Repo
 
 CONFIG = """
@@ -15,6 +16,7 @@ ledger = ".ledger/ledger.sqlite3"
 name = "unit"
 tests = ["tests/test_*.py"]
 """
+BASED = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "HEAD"\nbase-proof = "true"\n')
 TABLES = {"[tool.pytest.ini_options]": "'{path}'", "[tool.pytest]": "['{path}']"}
 
 
@@ -80,6 +82,71 @@ class AbsolutePythonPathTest(unittest.TestCase):
                     link.unlink()
                     link.symlink_to(after)
                     self.assertEqual(repo.select(), ["tests/test_a.py"])
+
+    def test_the_base_proves_no_entry_through_an_outside_link_when_a_link_behind_it_moved(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (outside / "lib").symlink_to(self.repo.root / "lib")
+        (outside / "near").symlink_to("lib/v")
+        self.repo.write({"lib/v1/app.py": "V = 1\n", "lib/v2/app.py": "V = 2\n"})
+        link = self.repo.root / "lib/v"
+        link.symlink_to("v1")
+        for name, table, entry in ((name, table, f"{outside}/{name}") for name in ("lib/v", "near") for table in (True, False)):
+            config = f"{BASED}\n[tool.pytest]\npythonpath = ['{entry}']\n" if table else BASED
+            with self.subTest(name, table=table), mock.patch.dict(os.environ, {} if table else {"PYTHONPATH": entry}):
+                link.unlink()
+                link.symlink_to("v1")
+                self.repo.write({"pyproject.toml": config})
+                self.repo.commit(f"{name} {table}")
+                self.assertEqual(self.repo.select(), [])
+                link.unlink()
+                link.symlink_to("v2")
+                self.assertEqual(self.repo.select(), ["tests/test_a.py"])
+
+    def test_the_base_proves_no_entry_when_a_link_behind_an_outside_one_leaves_the_repository(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (outside / "near").symlink_to(self.repo.root / "v")
+        self.repo.write({"v1/app.py": "V = 1\n", "pyproject.toml": f"{BASED}\n[tool.pytest]\npythonpath = ['{outside}/near']\n"})
+        link = self.repo.root / "v"
+        link.symlink_to("v1")
+        self.repo.commit("link")
+        self.assertEqual(self.repo.select(), [])
+        link.unlink()
+        link.symlink_to(outside)
+        self.assertEqual(self.repo.select(), ["tests/test_a.py"])
+
+    def test_an_entry_through_a_link_that_contains_itself_is_none(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (outside / "loop").symlink_to(f"loop/../{self.repo.root.name}/src")
+        self.configure("[tool.pytest]", outside / "loop")
+        self.assertEqual(load(self.repo.root).python_roots, (".",))
+
+    def test_a_link_behind_an_outside_one_in_an_option_that_moved_selects_the_test(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory())) / "near"
+        self.repo.write({"v1/pytest.ini": "", "v2/pytest.ini": ""})
+        link = self.repo.root / "v"
+        outside.symlink_to(link)
+        link.symlink_to("v1")
+        with mock.patch.dict(os.environ, {"PYTEST_ADDOPTS": f"-c {outside}/pytest.ini"}):
+            self.repo.pass_selected()
+            self.assertEqual(self.repo.select(), [])
+            link.unlink()
+            link.symlink_to("v2")
+            self.assertEqual(self.repo.select(), ["tests/test_a.py"])
+
+    def test_an_entry_by_another_name_of_the_root_keeps_its_link(self):
+        self.repo.write({"lib/src/app.py": "", "lib/v1/app.py": ""})
+        (self.repo.root / "link").symlink_to("lib/v1")
+        other = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "other"
+        shutil.copytree(self.repo.root, other, symlinks=True)
+        same = os.path.samefile
+        self.configure("[tool.pytest]", f"{other}/link/../src")
+        with mock.patch("os.path.samefile", lambda one, two: same(*(str(path).replace(str(other), str(self.repo.root)) for path in (one, two)))):
+            self.assertEqual(load(self.repo.root).python_roots, (".", "link/../src"))
+
+    def test_a_null_byte_in_an_absolute_entry_is_named(self):
+        self.repo.write({"pyproject.toml": CONFIG + '\n[tool.pytest]\npythonpath = ["/a\\u0000b"]\n'})
+        with self.assertRaisesRegex(ConfigError, "pytest pythonpath must hold no null byte"):
+            load(self.repo.root)
 
     def test_an_absolute_entry_outside_the_repository_is_none(self):
         for entry in (os.path.dirname(self.repo.root), f"{self.repo.root}/../elsewhere"):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import bisect
 import codecs
+import os
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
@@ -217,8 +218,10 @@ def text(path: Path) -> str:
     Returns:
         Its text read as `declared` reads it: UTF-8, or UTF-16 or UTF-32 when
         it starts with their byte order mark, a UTF-8 byte order mark dropped;
-        empty when it cannot be read.
+        empty when it cannot be read or is no regular file.
     """
+    if not os.path.isfile(path):
+        return ""
     try:
         data = path.read_bytes()
     except OSError:

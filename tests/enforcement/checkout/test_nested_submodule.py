@@ -1,8 +1,12 @@
+import functools
+import os
 import shutil
+import subprocess
 import unittest
 from unittest import mock
 
-from tests.repo import CONFIG, Repo
+from passledger import gitfs
+from tests.repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
 
 BASE = CONFIG.replace("python-roots", 'base = "main"\nbase-proof = "true"\npython-roots')
 FILES = {"conftest.py": "", "tests/test_a.py": "# covers: vendor/**\n"}
@@ -24,6 +28,15 @@ class NestedSubmoduleTest(unittest.TestCase):
         outer.commit("submodule")
         self.repo.git("submodule", "add", "-q", str(outer.root), "vendor/outer")
         self.repo.commit("submodule")
+
+    def git(self, place, *args, sent=None):
+        env = {key: value for key, value in os.environ.items() if key not in LOCAL_GIT_ENV} | GIT_ENV
+        return subprocess.run(["git", *args], cwd=place, env=env, input=sent, capture_output=True, text=True, check=True).stdout.strip()
+
+    def heads_read(self):
+        with mock.patch("passledger.gitfs._head", wraps=gitfs._head) as head:
+            self.repo.select()
+        return [call.args[0] for call in head.call_args_list]
 
     def test_a_submodule_missing_inside_a_submodule_selects_the_test(self):
         self.assertEqual(self.repo.select(), TEST)
@@ -48,6 +61,30 @@ class NestedSubmoduleTest(unittest.TestCase):
         code, _, err = self.repo.run("select", "--suite", "unit")
         self.assertEqual(code, 2)
         self.assertIn(str(nested), err)
+
+    def test_a_repository_recorded_beneath_a_recorded_one_is_read_once(self):
+        nested = self.repo.root / "vendor/plain"
+        for place in (nested, nested / "x", nested / "x/x"):
+            place.mkdir()
+            git = functools.partial(self.git, place)
+            git("init", "-q", "-b", "main")
+            gitlink = f"160000 commit {self.first}\tx\0"
+            beneath = git("mktree", "-z", "--missing", sent=gitlink)
+            tree = git("mktree", "-z", "--missing", sent=f"{gitlink}040000 tree {beneath}\tx\0")
+            git("update-ref", "HEAD", git("commit-tree", "-m", "crafted", tree))
+        self.assertEqual(self.heads_read().count(nested / "x/x"), 1)
+
+    def test_a_repository_recorded_by_a_path_from_the_root_of_the_disk_is_never_read(self):
+        nested = self.repo.root / "vendor/plain"
+        nested.mkdir()
+        self.git(nested, "init", "-q", "-b", "main")
+        crafted = nested / "crafted"
+        crafted.write_bytes(b"160000 " + os.fsencode(self.inner.root) + b"\0" + bytes.fromhex(self.first))
+        tree = self.git(nested, "hash-object", "-t", "tree", "--literally", "-w", str(crafted))
+        self.git(nested, "update-ref", "HEAD", self.git(nested, "commit-tree", "-m", "crafted", tree))
+        read = self.heads_read()
+        self.assertIn(nested, read)
+        self.assertNotIn(self.inner.root, read)
 
     def test_a_link_in_place_of_a_submodule_inside_a_submodule_is_never_followed(self):
         self.repo.git("submodule", "update", "-q", "--init", "--recursive")

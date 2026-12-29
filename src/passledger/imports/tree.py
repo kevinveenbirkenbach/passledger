@@ -86,9 +86,9 @@ class Tree:
             outside the repository, passes more than 40 links, outside ones
             included, or meets a `..` after a component that is no directory,
             neither in the tree nor, for a tree on disk, on disk, as the
-            kernel stops there. Each path resolves once per Tree, and the way
-            to the directory holding it is walked once until `forget_disk`, so
-            the filesystem counts as it was at the first call.
+            kernel stops there. Each path, and the way to the directory
+            holding it, resolves once until `forget_disk`, so the filesystem
+            counts as it was at the first call.
         """
         if path not in self._resolved:
             self._resolved[path] = self._follow(path)
@@ -192,6 +192,7 @@ class Tree:
         return real is not None and self.bare(real)
 
     def forget_disk(self) -> None:
+        self._resolved.clear()
         self._positions.clear()
         self._linked.clear()
         self._bare.clear()

@@ -41,6 +41,10 @@ class IgnoredConftestTest(unittest.TestCase):
         self.repo.write({"tests/support.py": "X = 1\n"})
         self.assertEqual(self.repo.select(), ["tests/unit/test_a.py"])
 
+    def test_a_module_beside_an_ignored_conftest_counts_for_a_test_below_that_imports_it(self):
+        self.repo.write({"tests/conftest.py": "", "tests/unit/test_a.py": "import support\n"})
+        self.assertEqual(self.repo.select_after({"tests/support.py": "X = 1\n"}), ["tests/unit/test_a.py"])
+
     def test_an_ignored_conftest_beside_the_tests_selects_nothing(self):
         self.repo.pass_selected()
         self.repo.write({"other/conftest.py": "import os\n"})

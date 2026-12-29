@@ -1,10 +1,11 @@
 import codecs
+import os
 import tempfile
-import unittest
 from pathlib import Path
+from unittest import TestCase, mock
 
 from passledger.config import ConfigError
-from passledger.patterns import declared, matcher, matching, select
+from passledger.patterns import declared, matcher, matching, select, text
 
 SOURCE = """<?php
 // covers: src/a.php
@@ -23,7 +24,7 @@ $text = "no covers: here";
 SEPARATORS = ("\N{LINE SEPARATOR}", "\N{PARAGRAPH SEPARATOR}", "\x85", "\x0b", "\x0c", "\x1c")
 
 
-class GlobTest(unittest.TestCase):
+class GlobTest(TestCase):
     def test_star_stays_in_one_directory(self):
         self.assertTrue(matcher("roles/*/tests").search("roles/a/tests"))
         self.assertFalse(matcher("roles/*/tests").search("roles/a/b/tests"))
@@ -68,7 +69,7 @@ class GlobTest(unittest.TestCase):
             next(matching(["a.py", "re:["], ["a.py"]))
 
 
-class DeclaredTest(unittest.TestCase):
+class DeclaredTest(TestCase):
     def test_every_comment_prefix_and_no_closer(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "XTest.php"
@@ -118,6 +119,10 @@ class DeclaredTest(unittest.TestCase):
                 path = Path(tmp) / "test_x.py"
                 path.write_text(f"X = 1{separator}# covers: data/a.yml\r# covers: data/b.yml\r\n", encoding="utf-8")
                 self.assertEqual(declared(path), ["data/b.yml"])
+
+    def test_a_file_that_is_no_regular_one_is_never_read(self):
+        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError):
+            self.assertEqual(text(Path(os.devnull)), "")
 
     def test_missing_file_declares_nothing(self):
         self.assertEqual(declared(Path("/nonexistent/test_x.py")), [])

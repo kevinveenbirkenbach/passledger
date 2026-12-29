@@ -1,0 +1,89 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from passledger.config import load
+from tests.repo import Repo
+
+BASED = """
+[tool.passledger]
+ledger = ".ledger/ledger.sqlite3"
+base = "main"
+base-proof = "true"
+
+[[tool.passledger.suite]]
+name = "unit"
+tests = ["tests/test_*.py"]
+"""
+FILES = {
+    "old/deep/a.txt": "",
+    "old/return/src/app.py": "V = 1\n",
+    "old/src/app.py": "V = 1\n",
+    "new/src/app.py": "V = 2\n",
+    "v1/src/app.py": "V = 1\n",
+    "v2/src/app.py": "V = 2\n",
+    "tests/test_a.py": "import app\n",
+}
+
+
+class ReturningPathTest(unittest.TestCase):
+    def setUp(self):
+        self.outside = Path(self.enterContext(tempfile.TemporaryDirectory(dir=Path(tempfile.gettempdir()).resolve())))
+        (self.outside / "deep").mkdir()
+
+    def layout(self, entry: str) -> Repo:
+        """
+        Args:
+            entry: the `pythonpath` entry, with `{root}`, `{name}` and `{outside}` in it.
+
+        Returns:
+            A repository with that entry, beside a folder whose links `return`
+            and `back` lead into `new` and to the link `v` of the repository.
+        """
+        repo = Repo(FILES, BASED)
+        self.addCleanup(repo.close)
+        for name, target in (("return", "new"), ("back", "v")):
+            link = self.outside / name
+            link.unlink(missing_ok=True)
+            link.symlink_to(f"../{repo.root.name}/{target}")
+        path = entry.format(root=repo.root.resolve(), name=repo.root.name, outside=self.outside.name)
+        repo.write({"pyproject.toml": f"{BASED}\n[tool.pytest]\npythonpath = ['{path}']\n", f"old/{repo.root.name}/src/app.py": "V = 1\n", "src/app.py": "V = 2\n"})
+        return repo
+
+    def assert_moving_selects(self, entry: str, name: str, before: str, after: str) -> Repo:
+        repo = self.layout(entry)
+        link = repo.root / name
+        link.symlink_to(before)
+        repo.commit("link")
+        self.assertEqual(repo.select(), [])
+        link.unlink()
+        link.symlink_to(after)
+        self.assertEqual(repo.select(), ["tests/test_a.py"])
+        return repo
+
+    def test_the_base_proves_no_entry_whose_link_leaves_the_repository_now(self):
+        entries = ("out/../return/src", "out/../src", "out/../{name}/src")
+        for entry in (*entries, *(f"{{root}}/{entry}" for entry in entries)):
+            with self.subTest(entry):
+                self.assert_moving_selects(entry, "out", "old/deep", f"../{self.outside.name}/deep")
+
+    def test_the_base_proves_no_entry_that_comes_back_through_a_moved_link(self):
+        for entry in ("../{outside}/back/src", "{root}/../{outside}/back/src"):
+            for after in ("v2", f"../{self.outside.name}"):
+                with self.subTest(entry, after=after):
+                    self.assert_moving_selects(entry, "v", "v1", after)
+
+    def test_the_base_proves_no_relative_entry_whose_link_leads_outside_now(self):
+        self.assert_moving_selects("v/src", "v", "v1", f"../{self.outside.name}")
+
+    def test_the_module_behind_a_returning_entry_is_an_input(self):
+        repo = self.assert_moving_selects("{root}/out/../return/src", "out", "old/deep", f"../{self.outside.name}/deep")
+        repo.pass_selected()
+        self.assertEqual(repo.select(), [])
+        repo.write({"new/src/app.py": "V = 3\n"})
+        self.assertEqual(repo.select(), ["tests/test_a.py"])
+
+    def test_an_entry_without_a_link_is_shortened(self):
+        for entry in ("{root}/../{name}/src", "../{name}/src", "{root}/../{name}/../{name}/src"):
+            with self.subTest(entry):
+                self.assertEqual(load(self.layout(entry).root).python_roots, (".", "src"))

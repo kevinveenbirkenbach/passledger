@@ -7,6 +7,7 @@ import string
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -39,6 +40,7 @@ class _NameFormatter(string.Formatter):
 
 
 _FORMATTER = _NameFormatter()
+LINKS = 40
 
 
 @dataclass(frozen=True)
@@ -130,9 +132,12 @@ def _pytest_paths(document: dict) -> tuple[str, ...]:
     pytest = document.get("tool", {}).get("pytest", {})
     values = (pytest.get("pythonpath", []), pytest.get("ini_options", {}).get("pythonpath", []))
     try:
-        return tuple(path for value in values for path in (shlex.split(value) if isinstance(value, str) else value))
+        paths = tuple(path for value in values for path in (shlex.split(value) if isinstance(value, str) else value))
     except ValueError as exc:
         raise ConfigError(f"pytest pythonpath cannot be split: {exc}") from exc
+    if any("\0" in str(path) for path in paths):
+        raise ConfigError("pytest pythonpath must hold no null byte")
+    return paths
 
 
 def _known(table: dict, keys: frozenset[str], where: str) -> None:
@@ -241,14 +246,14 @@ def within(root: Path, path: Path) -> str | None:
 
     Returns:
         The repository-relative path of the file it reaches, or None when it
-        lies outside the repository; a directory on the way that is the
-        root's own directory under another spelling, such as another case on
-        a case-insensitive filesystem, counts as the root.
+        lies outside the repository; a directory on the way, or the path
+        itself, that is the root's own directory under another spelling, such
+        as another case on a case-insensitive filesystem, counts as the root.
     """
     real, base = path.resolve(), root.resolve()
     if real.is_relative_to(base):
         return real.relative_to(base).as_posix()
-    return next((real.relative_to(parent).as_posix() for parent in real.parents if _same(parent, base)), None)
+    return next((real.relative_to(parent).as_posix() for parent in (real, *real.parents) if _same(parent, base)), None)
 
 
 def _same(one: Path, other: Path) -> bool:
@@ -270,9 +275,35 @@ def _relative(root: Path, text: str) -> str | None:
         return None
 
 
+def _entry(root: Path, text: str) -> str | None:
+    """
+    Args:
+        root: the repository root.
+        text: a folder of the import path, relative to the root or absolute.
+
+    Returns:
+        The folder relative to the root, without the way that leads into the
+        repository and from there on as it is written, so each link of the
+        repository on it stays, also one that leads out of it now; None when
+        it never enters the repository.
+    """
+    path = Path.cwd() / root / text
+    for _ in range(LINKS):
+        steps = (*reversed(path.parents), path)
+        plain = tuple(takewhile(lambda step: not os.path.islink(step), steps))
+        entered = tuple(takewhile(lambda step: inside(root, step), reversed(plain)))
+        if entered:
+            return path.relative_to(entered[-1]).as_posix()
+        if len(plain) == len(steps):
+            return None
+        link = steps[len(plain)]
+        path = link.parent / os.readlink(link) / path.relative_to(link)
+    return None
+
+
 def _pythonpath(root: Path) -> list[tuple[str, str | None]]:
     value = os.environ.get(PYTHONPATH)
-    return [(entry, _relative(root, os.path.abspath(entry))) for entry in value.split(os.pathsep)] if value else []
+    return [(entry, _entry(root, os.path.abspath(entry))) for entry in value.split(os.pathsep)] if value else []
 
 
 def _addopt(root: Path, token: str) -> str:
@@ -294,17 +325,11 @@ def _relative_env(root: Path) -> tuple[tuple[str, str], ...]:
     return ((PYTHONPATH, os.pathsep.join(entries)), (ADDOPTS, _addopts(root)))
 
 
-def _pytest_root(root: Path, entry: str) -> str | None:
-    if Path(entry).is_absolute():
-        return _relative(root, entry)
-    return entry if inside(root, root / entry) else None
-
-
 def _python_roots(table: dict, root: Path, pytest_paths: tuple[str, ...]) -> tuple[str, ...]:
     roots = _strings(table, "python-roots")
     if any(Path(entry).is_absolute() or not inside(root, root / entry) for entry in roots):
         raise ConfigError("[tool.passledger] python-roots must be repository-relative directories inside the repository")
-    added = (relative for entry in pytest_paths if (relative := _pytest_root(root, str(entry))) is not None)
+    added = (relative for entry in pytest_paths if (relative := _entry(root, str(entry))) is not None)
     variable = (relative for _, relative in _pythonpath(root) if relative is not None)
     return tuple(dict.fromkeys([*(roots or (".",)), *added, *variable]))  # nocheck: clean.default-value -- absolute imports resolve from the repository root unless python-roots names other roots
 

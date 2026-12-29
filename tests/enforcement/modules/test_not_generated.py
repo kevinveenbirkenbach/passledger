@@ -4,10 +4,10 @@ from tests.enforcement.modules import BASE, CONFIG, TEST
 from tests.repo import Repo
 
 IGNORED = {".gitignore": ".ledger/\nbuild/\n_version.py\n"}
-PACKAGE = IGNORED | {"tests/test_a.py": "import pkg\n", "space/pkg/__init__.py": "", "pkg/stubs/__init__.pyi": "", "pkg/sub.py": "V = 1\n"}
+PACKAGE = IGNORED | {"tests/test_a.py": "import pkg\n", "space/pkg/__init__.py": "", "pkg/stubs/__init__.pyi": "", "pkg/folder/a.py": "", "pkg/sub.py": "V = 1\n"}
 FOLDERS = {"proto/helpers.py": "", "docker/Dockerfile": ""}
 IMPORTS = ("from pkg._version import V", "from ._version import V", "import pkg._version", "from .gen._version import V", "from space.pkg._version import V", "from pkg.stubs import V")
-FOUND = ("from pkg.sub import V", "from .sub import V", "from pkg import V", "import os.path", "import absent", "from xml.dom.minidom import parse", "from pkg.sub.moves import x")
+FOUND = ("from pkg.sub import V", "from .sub import V", "from pkg import V", "import os.path", "import absent", "from xml.dom.minidom import parse", "from pkg.sub.moves import x", "from pkg.folder import a")
 
 
 class NotGeneratedTest(unittest.TestCase):
@@ -39,6 +39,29 @@ class NotGeneratedTest(unittest.TestCase):
         for statement in FOUND:
             with self.subTest(statement):
                 self.assertEqual(self.repository(statement, BASE).select(), [])
+
+    def test_a_package_in_a_root_does_not_stand_in_for_a_folder_of_its_name_beside_the_test(self):
+        files = {"pytest.ini": "[pytest]\n", "src/pkg/__init__.py": "", "src/pkg/gen.py": "V = 1\n", "tests/pkg/helper.py": "", ".gitignore": ".ledger/\nbuild/\ntests/pkg/gen.py\n", "tests/test_a.py": "from pkg.gen import V\n"}
+        for named in ("", 'python-roots = ["src"]\n'):
+            with self.subTest(named):
+                repo = Repo(files, BASE.replace("[[tool", f"{named}[[tool", 1) + '[tool.pytest.ini_options]\npythonpath = ["src"]\n')
+                self.addCleanup(repo.close)
+                self.assertEqual(repo.select(), TEST)
+
+    def test_the_base_proves_a_test_of_an_installed_package_with_the_name_of_a_folder_in_the_root(self):
+        config = BASE.replace("[[tool", 'python-roots = ["src"]\n[[tool', 1)
+        repo = Repo({"alembic/env.py": "", "src/app.py": "", "tests/test_a.py": "from alembic.config import Config\n"}, config)
+        self.addCleanup(repo.close)
+        self.assertEqual(repo.select(), [])
+
+    def test_an_edit_in_a_package_git_ignores_selects_the_test(self):
+        repo = Repo({".gitignore": ".ledger/\nbuild/\ngen/\n", "tests/test_a.py": "from gen.api import V\n"}, CONFIG.format(extra=""))
+        self.addCleanup(repo.close)
+        repo.write({"gen/__init__.py": "", "gen/api.py": "V = 1\n"})
+        repo.pass_selected()
+        self.assertEqual(repo.select(), [])
+        repo.write({"gen/api.py": "V = 2\n"})
+        self.assertEqual(repo.select(), TEST)
 
     def test_a_pass_without_the_module_stands_until_it_appears(self):
         repo = self.repository(IMPORTS[0], CONFIG.format(extra=""))

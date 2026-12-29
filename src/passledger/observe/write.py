@@ -46,7 +46,7 @@ def _replace(target: Path, data: bytes) -> None:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
             handle.flush()
-            _handed(handle.fileno(), held, target)
+            _handed(handle.fileno(), temporary, held, target)
         os.replace(temporary, target)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
@@ -54,12 +54,13 @@ def _replace(target: Path, data: bytes) -> None:
         raise
 
 
-def _handed(descriptor: int, held: os.stat_result, target: Path) -> None:
+def _handed(descriptor: int, temporary: str, held: os.stat_result, target: Path) -> None:
     try:
-        os.fchown(descriptor, held.st_uid, held.st_gid)
+        if hasattr(os, "fchown"):
+            os.fchown(descriptor, held.st_uid, held.st_gid)
     except OSError as exc:
         raise OSError(exc.errno, f"its owner and group cannot be kept: {exc.strerror}", os.fspath(target)) from exc
-    os.fchmod(descriptor, stat.S_IMODE(held.st_mode))
+    os.chmod(descriptor if os.chmod in os.supports_fd else temporary, stat.S_IMODE(held.st_mode))
 
 
 def _edited(lines: list[str], values: tuple[str, ...]) -> list[str]:
