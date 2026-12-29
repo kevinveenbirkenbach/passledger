@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.6.1] - 2026-12-29
+
+Changed:
+
+- Select: more files count for a test, so a change can select more tests
+- CI: the *Quality* workflow is v1.9.0
+
+Fixed:
+
+- Select: a *pythonpath* entry keeps its links and folders on the way
+- Select: a folder of data that an import names counts beside a package too
+- Select: a package named like a test, a conftest or a folder above it counts
+- Select: modules named like a test count under *append*
+- Select: the same under *consider_namespace_packages*
+- Select: modules named from the root count under *importlib*
+- Select: a folder above an imported module counts
+- Select: ends when a Python root leads through another, as *lib/../src*
+- Select: a null byte in *base* or *pythonpath* ends with exit 2
+- Observe: links and patterns are read again after the run
+- Observe: *--write* works where files have no owner
+
+Upgrade notes:
+
+- A pass from 0.6.0 no longer counts; a proven base still skips tests
+- *append* on a command line alone is unseen: write it into a pytest file
+- The same holds for *consider_namespace_packages*
+- Delete folders with only a *__pycache__*, or the base proves fewer tests
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): selection, observe, workflow
+
 ## [0.6.0] - 2026-12-25
 
 Changed:
