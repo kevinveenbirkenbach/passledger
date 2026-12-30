@@ -151,8 +151,9 @@ class Inputs:
             any source, and every pytest configuration file name in the
             test's directory and each one above it, since pytest takes the
             first of them above the common directory of the paths it runs,
-            with every symbolic link passed and every file reached, plus each
-            module of the closure on disk that is no tree file, which the
+            with every symbolic link passed and every file reached, plus the
+            links the `sys.path` entries of the test pass, by their text alone,
+            and each module of the closure on disk that is no tree file, which the
             fingerprint takes by its digest in `ImportGraph.disk_sources`;
             `parsed` is false when Python could not parse the test or
             a file of its closure, or the closure imports a compiled module or
@@ -170,7 +171,8 @@ class Inputs:
             own.update(self.sources[test])
             if test.endswith(".py"):
                 own |= self.graph.binaries.stored | _pytest_configurations(test)
-            found = self.tree.inputs(own) | (own & self.graph.disk_sources.keys())
+            links = self.graph.search.links(test) if test.endswith(".py") else set()
+            found = self.tree.inputs(own) | links | (own & self.graph.disk_sources.keys())
             self._needs[test] = Needs(self.patterns(test), tuple(sorted(found)), parsed)
         return self._needs[test]
 

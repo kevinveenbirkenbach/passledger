@@ -231,8 +231,7 @@ class ImportGraph:
 
     def _hiding(self, base: PurePosixPath) -> frozenset[str]:
         if base not in self._hiding_memo:
-            real, passed = self.tree.resolve(base.as_posix())
-            found = set(passed) if real is None else set()
+            found: set[str] = set()
             for name in self._names(base) & sys.stdlib_module_names:
                 found |= self._module_files(base, [name])
                 if self._holds(base / name, "__init__"):

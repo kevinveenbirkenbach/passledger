@@ -46,25 +46,41 @@ class Links:
 
     def _walk(self, head: str, pending: list[str]) -> Iterator[tuple[int, str | None]]:
         hops = 0
+        moved = True
         while hops <= LINK_HOPS:
-            if pending[:1] != [".."]:
+            if moved and pending[:1] != [".."]:
                 yield hops, self.frames.relative(os.path.join(head, *pending))
+                moved = False
             if not pending:
                 return
             part = pending.pop(0)
             target = None if part == ".." else self._target(os.path.join(head, part))
+            moved = moved or target is not None or part == ".."
             if target is not None:
                 hops += 1
                 pending[:0] = steps(target)
-                head = "/" if target.startswith("/") else head
-            else:
-                head = os.path.dirname(head) if part == ".." else os.path.join(head, part)
+            head = beyond(head, part, target)
 
     def _target(self, path: str) -> str | None:
         try:
             return self.readlink(path)
         except OSError:
             return None
+
+
+def beyond(head: str, part: str, target: str | None) -> str:
+    """
+    Args:
+        head: the directory a way has reached.
+        part: its next component.
+        target: the text of the link that component is, or None.
+
+    Returns:
+        The directory the way goes on from.
+    """
+    if target is not None:
+        return "/" if target.startswith("/") else head
+    return os.path.dirname(head) if part == ".." else os.path.join(head, part)
 
 
 def steps(path: str) -> list[str]:

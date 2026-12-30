@@ -109,6 +109,17 @@ class SearchPath:
             self._entries_memo[path] = (*self.shared, *self.own(path))
         return self._entries_memo[path]
 
+    def links(self, path: str) -> set[str]:
+        """
+        Args:
+            path: a repository-relative Python file.
+
+        Returns:
+            The links its `entries` pass, wherever they lead, since moving
+            one changes where every import of the run resolves from.
+        """
+        return {link for entry in self.entries(path) for link in self.tree.resolve(entry.as_posix())[1]}
+
     def holding(self, entries: tuple[PurePosixPath, ...], name: str) -> list[PurePosixPath]:
         """
         Args:

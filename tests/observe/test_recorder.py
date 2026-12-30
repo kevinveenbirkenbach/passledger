@@ -9,6 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 from passledger.observe import recorder
+from passledger.observe.frames import Frames
+from passledger.observe.links import Links
 from passledger.observe.probes import CALLS_AUDITED
 from tests.observe.fixtures import (
     CONFIG,
@@ -347,6 +349,27 @@ class WrapperFrameTest(unittest.TestCase):
 
     def test_a_process_started_by_a_repository_caller_through_the_wrapper_counts(self):
         self.assertIn("process", self.reasons(str(self.root / "tests" / "caller.py")))
+
+
+class LinksTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.frames = Frames(str(self.root))
+        self.links = Links(self.frames, str(self.root), os.readlink)
+
+    def test_a_long_path_is_put_together_once_and_once_more_for_each_link(self):
+        (self.root / "real").mkdir()
+        (self.root / "link").symlink_to("real")
+        tail = "/".join(["gone"] * 500)
+        for path, ways, times in ((f"real/{tail}", [], 1), (f"link/{tail}", [f"real/{tail}"], 2)):
+            with self.subTest(path[:4]), mock.patch.object(self.frames, "relative", wraps=self.frames.relative) as relative:
+                self.assertEqual(list(self.links.ways(f"{self.root}/{path}")), ways)
+                self.assertEqual(relative.call_count, times + 1)
+
+    def test_a_link_beneath_folders_without_one_is_followed(self):
+        (self.root / "a/b").mkdir(parents=True)
+        (self.root / "a/b/link").symlink_to("../c")
+        self.assertEqual(list(self.links.ways(f"{self.root}/a/b/link/x.txt")), ["a/c/x.txt"])
 
 
 class ReasonTest(unittest.TestCase):
