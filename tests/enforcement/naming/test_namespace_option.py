@@ -4,8 +4,8 @@ import tempfile
 from pathlib import Path
 from unittest import TestCase, mock
 
+from tests._repo import Repo
 from tests.enforcement.naming import CONFIG
-from tests.repo import Repo
 
 OPTION = "consider_namespace_packages = true\n"
 FILES = {

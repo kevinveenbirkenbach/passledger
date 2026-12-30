@@ -1,7 +1,7 @@
 import unittest
 
+from tests._repo import Repo
 from tests.enforcement.modules import ANYWHERE
-from tests.repo import Repo
 
 INSIDE = "def test_a():\n    import helpers\n\n    assert helpers.X == 1\n"
 FILES = {"svc/tests/__init__.py": "", "svc/tests/unit/test_a.py": INSIDE, "svc/helpers.py": "X = 1\n"}

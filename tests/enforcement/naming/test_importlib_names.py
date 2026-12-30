@@ -1,7 +1,7 @@
 import unittest
 
+from tests._repo import Repo
 from tests.enforcement.naming import CONFIG
-from tests.repo import Repo
 
 IMPORTLIB = f"""{CONFIG}
 [tool.pytest.ini_options]

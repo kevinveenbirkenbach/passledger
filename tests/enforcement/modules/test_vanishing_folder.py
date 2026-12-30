@@ -1,7 +1,7 @@
 import shutil
 from unittest import TestCase
 
-from tests.repo import Repo
+from tests._repo import Repo
 
 CONFIG = """
 [tool.passledger]

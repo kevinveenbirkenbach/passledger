@@ -1,10 +1,9 @@
 import os
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
-from tests.observe.fixtures import CONFIG, HEADER, observed, search_path
-from tests.repo import Repo
+from tests._repo import Repo
+from tests.observe._fixtures import CONFIG, HEADER, observed, search_path
 
 CERTIFICATES = {
     "authority": 'import pytest\nimport ssl\n\n\ndef test_authority():\n    with pytest.raises(ssl.SSLError):\n        ssl.create_default_context(cafile=str(ROOT / "certs" / "ca.pem"))\n',
@@ -31,7 +30,7 @@ EXPECTED = {
 }
 
 
-class ObservedCertificatesTest(unittest.TestCase):
+class ObservedCertificatesTest(TestCase):
     def test_a_file_openssl_opens_itself_is_proposed(self):
         files = {f"tests/test_{name}.py": HEADER + body for name, body in CERTIFICATES.items()}
         repo = Repo({"certs/ca.pem": "no certificate\n", "certs/ca.key": "no key\n"} | files, CONFIG)

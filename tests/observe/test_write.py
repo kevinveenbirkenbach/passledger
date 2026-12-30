@@ -3,16 +3,15 @@ import io
 import os
 import tempfile
 import tokenize
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock, skipIf, skipUnless
 
 from passledger.config import ConfigError
 from passledger.observe.write import write
 from passledger.patterns import declared
 
 
-class WriteTest(unittest.TestCase):
+class WriteTest(TestCase):
     def named(self, name, data):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -66,7 +65,7 @@ class WriteTest(unittest.TestCase):
         self.assertEqual((path.stat().st_mode & 0o777, left), (0o750, ["test_x.py"]))
         self.assertEqual(declared(path), ["data/a.yml"])
 
-    @unittest.skipIf(os.geteuid() == 0, "root may write a read-only file")
+    @skipIf(os.geteuid() == 0, "root may write a read-only file")
     def test_a_file_the_user_may_not_write_is_refused_untouched(self):
         path = self.file(b"import os\n")
         path.chmod(0o444)
@@ -74,7 +73,7 @@ class WriteTest(unittest.TestCase):
             write(path, ("data/a.yml",))
         self.assertEqual(path.read_bytes(), b"import os\n")
 
-    @unittest.skipUnless(os.geteuid() == 0, "only root may give a file to another user")
+    @skipUnless(os.geteuid() == 0, "only root may give a file to another user")
     def test_the_file_keeps_its_owner_and_group(self):
         path = self.file(b"import os\n")
         try:

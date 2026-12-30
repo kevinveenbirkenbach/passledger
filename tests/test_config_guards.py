@@ -7,17 +7,16 @@ import subprocess
 import sys
 import tempfile
 import time
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger.cli import main
 from passledger.config import load
 from passledger.ledger import Ledger
-from tests.repo import ALL, CONFIG, FILES, Repo
+from tests._repo import ALL, CONFIG, FILES, Repo
 
 
-class ConfigGuardTest(unittest.TestCase):
+class ConfigGuardTest(TestCase):
     def test_ledger_inside_the_repository_that_git_does_not_ignore_exits_2(self):
         repo = Repo(FILES, CONFIG.replace(".ledger/ledger.sqlite3", "ledger.sqlite3"))
         self.addCleanup(repo.close)

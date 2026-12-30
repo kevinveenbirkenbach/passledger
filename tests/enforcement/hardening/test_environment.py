@@ -3,13 +3,12 @@ import os
 import shutil
 import subprocess
 import tempfile
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger.config import load
 from passledger.plan import current
-from tests.repo import Repo
+from tests._repo import Repo
 
 MAKEFILE = Path(__file__).resolve().parents[3] / "Makefile"
 PATH_TEST = (
@@ -38,7 +37,7 @@ def environment(**values):
         yield
 
 
-class PythonPathTest(unittest.TestCase):
+class PythonPathTest(TestCase):
     def setUp(self):
         self.repo = Repo(FILES, CONFIG)
         self.addCleanup(self.repo.close)
@@ -62,7 +61,7 @@ class PythonPathTest(unittest.TestCase):
         self.assertEqual(self.selected_after_editing_the_helper(PYTHONPATH=entries), ["tests/test_a.py"])
 
 
-class MakefileTest(unittest.TestCase):
+class MakefileTest(TestCase):
     def test_make_test_runs_in_a_checkout_whose_path_holds_a_space(self):
         checkout = Path(self.enterContext(tempfile.TemporaryDirectory())) / "a b"
         (checkout / "tests").mkdir(parents=True)
@@ -73,7 +72,7 @@ class MakefileTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
-class RelativeEnvironmentSaltTest(unittest.TestCase):
+class RelativeEnvironmentSaltTest(TestCase):
     def setUp(self):
         self.first, self.second = Repo(FILES, CONFIG), Repo(FILES, CONFIG)
         self.addCleanup(self.first.close)

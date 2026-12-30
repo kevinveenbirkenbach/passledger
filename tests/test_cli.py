@@ -2,16 +2,15 @@ import contextlib
 import io
 import json
 import os
-import sqlite3
 import subprocess
 import sys
-import unittest
-from unittest import mock
+import time
+from unittest import TestCase, mock
 
-from tests.repo import ALL, CONFIG, FILES, Repo
+from tests._repo import ALL, CONFIG, FILES, Repo
 
 
-class SelectRecordTest(unittest.TestCase):
+class SelectRecordTest(TestCase):
     def setUp(self):
         self.repo = Repo(FILES, CONFIG)
 
@@ -354,9 +353,9 @@ class SelectRecordTest(unittest.TestCase):
         self.assertEqual(self.repo.select(), ALL)
 
     def test_prune_keeps_rows_younger_than_the_age(self):
+        with mock.patch("time.time", return_value=time.time() - 31 * 86400):
+            self.record_selected(during={"data/a.yml": "a: 2\n", "tests/XTest.php": "<?php\n// covers: src/calc.py\n\n"})
         self.pass_all()
-        with contextlib.closing(sqlite3.connect(self.repo.root / ".ledger" / "ledger.sqlite3")) as db, db:
-            db.execute("UPDATE passes SET passed_at = passed_at - 31 * 86400 WHERE test_path = 'tests/test_calc.py'")
         code, _, err = self.repo.run("prune", "--older-than", "30d")
         self.assertEqual(code, 0)
         self.assertIn("pruned 1 rows", err)
@@ -367,7 +366,7 @@ def proof_config(command):
     return CONFIG.replace("[tool.passledger]\n", f'[tool.passledger]\nbase = "main"\nbase-proof = "{command}"\n', 1)
 
 
-class BaseProofTest(unittest.TestCase):
+class BaseProofTest(TestCase):
     def repo_with_proof(self, command):
         repo = Repo(FILES, proof_config(command))
         repo.git("checkout", "-q", "-b", "feature")
@@ -469,7 +468,7 @@ class BaseProofTest(unittest.TestCase):
         self.assertEqual(repo.select(), ALL)
 
 
-class DefaultRuleTest(unittest.TestCase):
+class DefaultRuleTest(TestCase):
     def repo_with_default(self, rule, files):
         repo = Repo(FILES | files, CONFIG + "\n[[tool.passledger.default]]\n" + rule)
         self.addCleanup(repo.close)

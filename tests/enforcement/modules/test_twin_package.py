@@ -1,7 +1,7 @@
 import unittest
 
+from tests._repo import Repo
 from tests.enforcement.modules import ANYWHERE
-from tests.repo import Repo
 
 TESTS = {"tests/app/__init__.py": "", "tests/app/core/__init__.py": ""}
 CODE = {"app/__init__.py": "", "app/util.py": "", "app/core/__init__.py": "import app.dep\n", "app/dep.py": ""}

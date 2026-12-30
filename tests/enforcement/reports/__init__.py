@@ -4,7 +4,7 @@ import os
 import time
 import unittest
 
-from tests.repo import Repo
+from tests._repo import Repo
 
 CONFIG = """
 [tool.passledger]

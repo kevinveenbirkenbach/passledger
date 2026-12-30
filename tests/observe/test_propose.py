@@ -10,7 +10,7 @@ from passledger.observe.propose import EVERYTHING, Proposer, reduced, rendered
 from passledger.observe.run import Recording
 from passledger.observe.write import write
 from passledger.patterns import declared, matcher
-from tests.repo import Repo
+from tests._repo import Repo
 
 CONFIG = """
 [tool.passledger]

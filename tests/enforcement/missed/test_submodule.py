@@ -1,16 +1,15 @@
 import shutil
 import tempfile
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
-from tests.repo import CONFIG, Repo
+from tests._repo import CONFIG, Repo
 
 BASE = CONFIG.replace("python-roots", 'base = "main"\nbase-proof = "true"\npython-roots')
 FILES = {"conftest.py": "", "tests/test_a.py": "# covers: vendor/**\n"}
 
 
-class SubmoduleTest(unittest.TestCase):
+class SubmoduleTest(TestCase):
     def repository(self, config):
         library = Repo({"s.txt": "one\n"}, CONFIG)
         self.addCleanup(library.close)

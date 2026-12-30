@@ -1,13 +1,12 @@
 import os
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger.config import load
 from passledger.fingerprint import Inputs
 from passledger.imports.tree import Tree
-from tests.observe.fixtures import CONFIG, HEADER, search_path
-from tests.repo import Repo
+from tests._repo import Repo
+from tests.observe._fixtures import CONFIG, HEADER, search_path
 
 LINKS = """
 def test_links():
@@ -23,7 +22,7 @@ GONE = {READ: "", READ + '    (ROOT / "build/out").symlink_to("../tests")\n': " 
 MOVED = Path(__file__).with_name("_moved_link.py")
 
 
-class DiskAfterTheRunTest(unittest.TestCase):
+class DiskAfterTheRunTest(TestCase):
     def repo(self, files):
         repo = Repo({"data/a.yml": "a: 1\n", "data/b.yml": "b: 1\n", **files}, CONFIG)
         self.addCleanup(repo.close)

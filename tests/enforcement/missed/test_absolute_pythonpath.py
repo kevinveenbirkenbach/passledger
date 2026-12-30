@@ -1,12 +1,11 @@
 import os
 import shutil
 import tempfile
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger.config import ConfigError, load
-from tests.repo import Repo
+from tests._repo import Repo
 
 CONFIG = """
 [tool.passledger]
@@ -20,7 +19,7 @@ BASED = CONFIG.replace("[tool.passledger]\n", '[tool.passledger]\nbase = "HEAD"\
 TABLES = {"[tool.pytest.ini_options]": "'{path}'", "[tool.pytest]": "['{path}']"}
 
 
-class AbsolutePythonPathTest(unittest.TestCase):
+class AbsolutePythonPathTest(TestCase):
     def setUp(self):
         self.repo = Repo({"src/app.py": "", "tests/test_a.py": "import app\n"}, CONFIG)
         self.addCleanup(self.repo.close)

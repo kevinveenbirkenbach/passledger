@@ -1,7 +1,7 @@
 import unittest
 
+from tests._repo import Repo
 from tests.enforcement.modules import BASE, CONFIG, TEST
-from tests.repo import Repo
 
 IGNORED = {".gitignore": ".ledger/\nbuild/\n_version.py\n"}
 PACKAGE = IGNORED | {"tests/test_a.py": "import pkg\n", "space/pkg/__init__.py": "", "pkg/stubs/__init__.pyi": "", "pkg/folder/a.py": "", "pkg/sub.py": "V = 1\n"}

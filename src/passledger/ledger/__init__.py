@@ -4,29 +4,14 @@ import json
 import sqlite3
 import time
 from collections.abc import Iterable
+from importlib.resources import files
 from pathlib import Path
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS passes (
-    fingerprint TEXT PRIMARY KEY,
-    test_path   TEXT NOT NULL,
-    suite       TEXT NOT NULL,
-    passed_at   REAL NOT NULL,
-    duration_s  REAL NOT NULL
-)
-"""
-FAILURES = """
-CREATE TABLE IF NOT EXISTS failures (
-    fingerprint TEXT PRIMARY KEY,
-    failed_at   REAL NOT NULL
-)
-"""
-PASSED = "SELECT fingerprint FROM passes WHERE fingerprint IN (SELECT value FROM json_each(?))"
-FAILED = "SELECT fingerprint FROM failures WHERE fingerprint IN (SELECT value FROM json_each(?))"
-RECORD = (
-    "INSERT OR REPLACE INTO passes SELECT ?, ?, ?, ?, ?"
-    " WHERE NOT EXISTS (SELECT 1 FROM failures WHERE fingerprint = ? AND failed_at > ?)"
-)
+SQL = {
+    file.name.removesuffix(".sql"): file.read_text(encoding="utf-8")
+    for file in (files(__name__) / "sql").iterdir()
+    if file.name.endswith(".sql")
+}
 
 
 class Ledger:
@@ -39,8 +24,8 @@ class Ledger:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=60)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute(SCHEMA)
-        self.db.execute(FAILURES)
+        self.db.execute(SQL["passes_table"])
+        self.db.execute(SQL["failures_table"])
 
     def close(self) -> None:
         self.db.close()
@@ -50,7 +35,7 @@ class Ledger:
         return {row[0] for row in rows}
 
     def passed(self, fingerprints: Iterable[str]) -> set[str]:
-        return self._present(PASSED, fingerprints)
+        return self._present(SQL["passed"], fingerprints)
 
     def failed(self, fingerprints: Iterable[str]) -> set[str]:
         """
@@ -60,7 +45,7 @@ class Ledger:
         Returns:
             Those a run saw fail, which the base proof never skips.
         """
-        return self._present(FAILED, fingerprints)
+        return self._present(SQL["failed"], fingerprints)
 
     def record(self, rows: Iterable[tuple[str, str, str, float]], since: float) -> int:
         """
@@ -77,7 +62,7 @@ class Ledger:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             cursor = self.db.executemany(
-                RECORD,
+                SQL["record_pass"],
                 [(fp, path, suite, now, duration, fp, since) for fp, path, suite, duration in rows],
             )
         return cursor.rowcount
@@ -93,24 +78,19 @@ class Ledger:
         """
         values = json.dumps(sorted(set(fingerprints)))
         with self.db:
-            cursor = self.db.execute(
-                "DELETE FROM passes WHERE fingerprint IN (SELECT value FROM json_each(?))",
-                (values,),
-            )
-            self.db.execute("INSERT OR REPLACE INTO failures SELECT value, ? FROM json_each(?)", (time.time(), values))
+            cursor = self.db.execute(SQL["revoke_passes"], (values,))
+            self.db.execute(SQL["mark_failed"], (time.time(), values))
         return cursor.rowcount
 
     def durations(self, paths: Iterable[str]) -> dict[str, float]:
         result = {}
         for path in set(paths):
-            row = self.db.execute(
-                "SELECT duration_s FROM passes WHERE test_path = ? ORDER BY passed_at DESC LIMIT 1", (path,)
-            ).fetchone()
+            row = self.db.execute(SQL["last_duration"], (path,)).fetchone()
             if row:
                 result[path] = row[0]
         return result
 
     def prune(self, older_than_s: float) -> int:
         with self.db:
-            cursor = self.db.execute("DELETE FROM passes WHERE passed_at < ?", (time.time() - older_than_s,))
+            cursor = self.db.execute(SQL["prune_passes"], (time.time() - older_than_s,))
         return cursor.rowcount

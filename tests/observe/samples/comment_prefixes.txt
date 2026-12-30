@@ -1,0 +1,13 @@
+<?php
+// covers: src/a.php
+#   covers: re:^vars/.*\.yml$
+-- covers: db/schema.sql
+; covers: conf.ini
+ * covers: lib/*.js
+{# covers: templates/x.j2 #}
+<!-- covers: docs/**/*.md -->
+{# covers: templates/y.j2#}
+<!-- covers: docs/x.md-->
+/* covers: src/b.c*/
+// covers: re:^a/.*/
+$text = "no covers: here";

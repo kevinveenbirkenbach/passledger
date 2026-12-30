@@ -1,11 +1,10 @@
 import os
 import tempfile
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
-from tests.observe.fixtures import CONFIG, DATA, HEADER, observed, search_path
-from tests.repo import Repo
+from tests._repo import Repo
+from tests.observe._fixtures import CONFIG, DATA, HEADER, observed, search_path
 
 PLUGIN = """
 import os
@@ -56,7 +55,7 @@ EXPECTED = {
 }
 
 
-class ObservedReadsTest(unittest.TestCase):
+class ObservedReadsTest(TestCase):
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
