@@ -79,6 +79,9 @@ class Rule:
 
 def _fill(template: str, fields: dict[str, str | None]) -> str:
     try:
+        for _, _, spec, _ in _FORMATTER.parse(template):
+            if spec and "{" in spec:
+                raise ValueError(f"the format {spec!r} names another field")
         return _FORMATTER.format(template, **fields)
     except (KeyError, IndexError, AttributeError, TypeError, ValueError) as exc:
         raise ConfigError(f"template {template!r}: {exc!r}") from exc
