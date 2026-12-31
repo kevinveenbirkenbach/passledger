@@ -34,7 +34,7 @@ class Ledger:
         self.db.execute(SQL["failures_table"])
 
     def _foreign(self) -> bool:
-        kinds = {name: kind for kind, name in self.db.execute(SQL["contents"])}
+        kinds = {name.lower(): kind for kind, name in self.db.execute(SQL["contents"])}
         return bool(kinds) and (kinds.get("passes") != "table" or kinds.get("failures") == "view")
 
     def close(self) -> None:

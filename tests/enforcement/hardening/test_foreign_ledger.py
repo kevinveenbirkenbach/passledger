@@ -26,13 +26,14 @@ class ForeignLedgerTest(TestCase):
         return code, err, self.path.read_bytes() == before
 
     def test_a_database_that_is_no_ledger_exits_2_and_gets_no_table(self):
-        for statements in ([SQL["failures_table"]], [SQL["passes_table"], FAILURES_VIEW.read_text(encoding="utf-8")]):
-            with self.subTest(len(statements)):
+        view = FAILURES_VIEW.read_text(encoding="utf-8")
+        for statements in ([SQL["failures_table"]], [SQL["passes_table"], view], [SQL["passes_table"], view.replace("failures", "FAILURES")]):
+            with self.subTest(statements):
                 code, err, same = self.durations_over(*statements)
                 self.assertEqual((code, same), (2, True))
                 self.assertIn("no ledger of passledger", err)
 
     def test_an_empty_file_and_a_ledger_of_passes_alone_open(self):
-        for statements in ([], [SQL["passes_table"]]):
-            with self.subTest(len(statements)):
+        for statements in ([], [SQL["passes_table"]], [SQL["passes_table"].replace("passes", "PASSES")]):
+            with self.subTest(statements):
                 self.assertEqual(self.durations_over(*statements)[0], 0)

@@ -66,7 +66,7 @@ class PlanPathTest(TestCase):
         self.assert_refused("inner/out/plan.json")
 
     def test_a_link_stored_in_another_spelling_is_refused(self):
-        for spelled, found in (("Out", "out"), ("\u00dcber", "u\u0308ber")):
+        for spelled, found in (("Out", "out"), ("\u00dcber", "u\u0308ber"), ("\u1fb7", "\u03b1\u0345\u0342")):
             with self.subTest(spelled):
                 self.store(self.repo, spelled, self.outside)
                 (self.repo.root / spelled).rename(self.repo.root / found)

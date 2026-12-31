@@ -33,6 +33,11 @@ class _NameFormatter(string.Formatter):
             raise ValueError(f"the named group {key!r} took no part in the match")
         return value
 
+    def convert_field(self, value: object, conversion: str | None) -> object:
+        if conversion is not None:
+            raise ValueError(f"a field takes no conversion, got !{conversion}")
+        return value
+
     def format_field(self, value: object, format_spec: str) -> str:
         text = str(value)
         if format_spec == "snake":
@@ -63,8 +68,8 @@ class Rule:
             or nothing when the pattern does not match. A field may carry
             `:snake` (dashes become underscores) or `:pascal` (PascalCase from
             `_`, `-` and `.` separated words). A template the match cannot
-            fill, or a field that carries another format or is no group's name
-            alone, raises `ConfigError`.
+            fill, or a field that carries another format, a conversion such as
+            `!r` or more than a group's name, raises `ConfigError`.
         """
         match = self.pattern.search(path)
         if not match:

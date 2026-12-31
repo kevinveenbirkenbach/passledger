@@ -137,7 +137,7 @@ def _stored_links(repository: Path, env: dict[str, str]) -> set[str]:
 
 
 def _folded(path: str) -> str:
-    return unicodedata.normalize("NFC", path.casefold())
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", path).casefold())
 
 
 def toplevel(start: Path) -> Path:

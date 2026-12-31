@@ -68,7 +68,8 @@ class ConfigGuardTest(TestCase):
         self.assertIn(path, repo.select())
 
     def test_a_template_field_that_is_more_than_a_group_exits_2(self):
-        for field, reason in (("{stem:>9}", "neither snake nor pascal"), ("{stem.__doc__}", "stem.__doc__")):
+        cases = (("{stem:>9}", "neither snake nor pascal"), ("{stem.__doc__}", "stem.__doc__"), ("{stem!r}", "takes no conversion"))
+        for field, reason in cases:
             with self.subTest(field):
                 repo = Repo(FILES, CONFIG.replace("test_{stem}.py", f"test_{field}.py"))
                 self.addCleanup(repo.close)
