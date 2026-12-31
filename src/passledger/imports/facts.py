@@ -93,8 +93,7 @@ def facts_of(source: bytes) -> Facts | None:
         parsed once, however many files and trees hold them.
     """
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+        with warnings.catch_warnings(record=True):
             tree = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
