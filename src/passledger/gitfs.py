@@ -6,7 +6,6 @@ import os
 import re
 import stat
 import subprocess
-import unicodedata
 from collections.abc import Iterator, Set
 from pathlib import Path, PurePosixPath
 
@@ -18,7 +17,6 @@ UNBORN = "unborn"
 ABSENT = "absent"
 POINTER = "pointer"
 SUFFIX = re.compile(r"[~^:]|@\{")
-IGNORABLE = re.compile("[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]")
 LFS_FILES = ":(attr:filter=lfs)"
 LFS_HEADER = b"version https://git-lfs.github.com/spec/"
 HASH_BATCH = 500
@@ -114,32 +112,34 @@ def stores_link(root: Path, link: Path) -> bool:
             reached through no other link.
 
     Returns:
-        Whether git stores a link there, in any case and Unicode form and
-        with or without the characters HFS+ ignores, since a filesystem may
-        find it by each. Every folder above it with a `.git`,
-        up to the root, is asked: git never stores a `.git`, so a stored
-        folder that only looks like a repository is not.
+        Whether git stores this link, under whatever spelling the filesystem
+        finds it by. Every folder above it with a `.git`, up to the root, is
+        asked: git never stores a `.git`, so a stored folder that only looks
+        like a repository is not.
     """
-    own = environment(root)
+    own, found = environment(root), os.lstat(link)
     for folder in link.parents:
-        if (folder / ".git").exists() and _folded(link.relative_to(folder).as_posix()) in _stored_links(folder, own):
+        if (folder / ".git").exists() and any(_is_at(folder / path, found) for path in _stored_links(folder, own)):
             return True
         if folder.samefile(root):
             break
     return False
 
 
-def _stored_links(repository: Path, env: dict[str, str]) -> set[str]:
+def _stored_links(repository: Path, env: dict[str, str]) -> list[str]:
     own = {**env, "GIT_DIR": os.fspath(repository / ".git")}
     listed = _quiet(repository, own, "-c", "core.fsmonitor=false", "ls-files", "-s", "-z")
     if listed.returncode != 0:
         raise _unreadable(repository, listed)
     entries = (entry.split("\t", 1) for entry in _z(os.fsdecode(listed.stdout)))
-    return {_folded(path) for meta, path in entries if meta.startswith(LINK)}
+    return [path for meta, path in entries if meta.startswith(LINK)]
 
 
-def _folded(path: str) -> str:
-    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", IGNORABLE.sub("", path)).casefold())
+def _is_at(path: Path, found: os.stat_result) -> bool:
+    try:
+        return os.path.samestat(os.lstat(path), found)
+    except OSError:
+        return False
 
 
 def toplevel(start: Path) -> Path:
