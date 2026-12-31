@@ -18,6 +18,7 @@ UNBORN = "unborn"
 ABSENT = "absent"
 POINTER = "pointer"
 SUFFIX = re.compile(r"[~^:]|@\{")
+IGNORABLE = re.compile("[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]")
 LFS_FILES = ":(attr:filter=lfs)"
 LFS_HEADER = b"version https://git-lfs.github.com/spec/"
 HASH_BATCH = 500
@@ -113,8 +114,9 @@ def stores_link(root: Path, link: Path) -> bool:
             reached through no other link.
 
     Returns:
-        Whether git stores a link there, in any case and Unicode form, since
-        a filesystem may find it by each. Every folder above it with a `.git`,
+        Whether git stores a link there, in any case and Unicode form and
+        with or without the characters HFS+ ignores, since a filesystem may
+        find it by each. Every folder above it with a `.git`,
         up to the root, is asked: git never stores a `.git`, so a stored
         folder that only looks like a repository is not.
     """
@@ -137,7 +139,7 @@ def _stored_links(repository: Path, env: dict[str, str]) -> set[str]:
 
 
 def _folded(path: str) -> str:
-    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", path).casefold())
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", IGNORABLE.sub("", path)).casefold())
 
 
 def toplevel(start: Path) -> Path:

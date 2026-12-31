@@ -8,16 +8,15 @@ import os
 import re
 import sqlite3
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from subprocess import CalledProcessError
 from typing import NoReturn
 from xml.etree.ElementTree import ParseError
 
 from passledger import __version__
-from passledger.config import LINKS, Config, ConfigError, inside, load
+from passledger.config import Config, ConfigError, load, stored_link
 from passledger.fingerprint import ALWAYS
-from passledger.gitfs import stores_link, toplevel
+from passledger.gitfs import toplevel
 from passledger.ledger import Ledger
 from passledger.ledger.junit import results
 from passledger.lint import findings
@@ -62,8 +61,9 @@ def _scope(root: Path, directory: Path, value: str) -> set[str]:
     given = directory / value
     if not given.exists():
         raise ConfigError(f"{value} does not exist")
-    linked = Path(os.path.abspath(given.parent.resolve() / given.name))
-    for paths, base in (((given.resolve(), linked), root.resolve()), ((Path(os.path.abspath(given)),), root)):
+    linked = Path(os.path.abspath(Path(os.path.realpath(given.parent)) / given.name))
+    real = Path(os.path.realpath(given))
+    for paths, base in (((real, linked), Path(os.path.realpath(root))), ((Path(os.path.abspath(given)),), root)):
         if found := {path.relative_to(base).as_posix() for path in paths if path.is_relative_to(base)}:
             return found
     raise ConfigError(f"{value} lies outside the repository {root}")
@@ -71,24 +71,6 @@ def _scope(root: Path, directory: Path, value: str) -> set[str]:
 
 def _scopes(config: Config, args: argparse.Namespace) -> list[str]:
     return sorted(set().union(*(_scope(config.root, args.directory, value) for value in args.paths)))
-
-
-def _links(path: Path) -> Iterator[Path]:
-    """
-    Args:
-        path: a path, possibly through symbolic links.
-
-    Returns:
-        Each link the kernel passes on the way to its file once every missing
-        folder is there, named without `..`, up to the number it follows.
-    """
-    for _ in range(LINKS):
-        steps = ((step, Path(os.path.normpath(step))) for step in (*reversed(path.parents), path))
-        step, link = next((pair for pair in steps if pair[1].is_symlink()), (None, None))
-        if link is None:
-            return
-        yield link
-        path = link.parent / os.readlink(link) / path.relative_to(step)
 
 
 def _write_plan(root: Path, given: Path, selected: dict[str, str]) -> None:
@@ -101,8 +83,7 @@ def _write_plan(root: Path, given: Path, selected: dict[str, str]) -> None:
         selected: test path to fingerprint.
     """
     path = Path.cwd() / given
-    link = next((link for link in _links(path) if inside(root, link.parent) and stores_link(root, link)), None)
-    if link is not None:
+    if link := stored_link(root, path):
         raise ConfigError(f"the plan {given} passes {link}, a link git stores")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(selected, indent=1, sort_keys=True) + "\n", encoding="utf-8")

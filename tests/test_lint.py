@@ -209,6 +209,14 @@ class LintTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertCountEqual(out, [f"{name}: covers: nowhere.yml matches no file" for name in shown.values()])
 
+    def test_a_test_that_links_to_itself_is_not_read(self):
+        repo = Repo({}, MIRROR)
+        self.addCleanup(repo.close)
+        (repo.root / "tests").mkdir()
+        (repo.root / "tests/test_a.py").symlink_to("test_a.py")
+        repo.commit("loop")
+        self.assertEqual(repo.run("lint"), (0, "", ""))
+
     def test_linked_test_outside_the_repository_is_not_read(self):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)

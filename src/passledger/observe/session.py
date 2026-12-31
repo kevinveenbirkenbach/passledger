@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
@@ -148,9 +149,9 @@ def writable(root: Path, observation: Observation) -> dict[Path, tuple[str, ...]
     narrower = proposed(observation)
     values: dict[Path, set[str]] = {}
     for result in narrower:
-        values.setdefault((root / result.test).resolve(), set()).update(result.values)
+        values.setdefault(Path(os.path.realpath(root / result.test)), set()).update(result.values)
     unobserved = [result.test for result in observation.results if result not in narrower]
-    kept = {(root / test).resolve() for test in (*unobserved, *observation.passed_over)}
+    kept = {Path(os.path.realpath(root / test)) for test in (*unobserved, *observation.passed_over)}
     return {path: tuple(sorted(found)) for path, found in values.items() if path not in kept}
 
 

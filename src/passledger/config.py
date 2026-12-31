@@ -5,13 +5,13 @@ import re
 import shlex
 import string
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby, takewhile
 from pathlib import Path
 from typing import NamedTuple
 
-from passledger.gitfs import ignored
+from passledger.gitfs import ignored, stores_link
 
 LEDGER_ENV = "PASSLEDGER_DB"
 PYTHONPATH = "PYTHONPATH"
@@ -69,7 +69,8 @@ class Rule:
             `:snake` (dashes become underscores) or `:pascal` (PascalCase from
             `_`, `-` and `.` separated words). A template the match cannot
             fill, or a field that carries another format, a conversion such as
-            `!r` or more than a group's name, raises `ConfigError`.
+            `!r` or more than a group's name, raises `ConfigError`, and so
+            does a glob the match turns into a `re:` expression.
         """
         match = self.pattern.search(path)
         if not match:
@@ -82,7 +83,10 @@ def _fill(template: str, fields: dict[str, str | None]) -> str:
         for _, _, spec, _ in _FORMATTER.parse(template):
             if spec and "{" in spec:
                 raise ValueError(f"the format {spec!r} names another field")
-        return _FORMATTER.format(template, **fields)
+        filled = _FORMATTER.format(template, **fields)
+        if filled.startswith("re:") and not template.startswith("re:"):
+            raise ValueError(f"{filled!r} would be read as a regular expression")
+        return filled
     except (KeyError, IndexError, AttributeError, TypeError, ValueError) as exc:
         raise ConfigError(f"template {template!r}: {exc!r}") from exc
 
@@ -196,6 +200,8 @@ def _rules(table: dict, kind: str, pattern_key: str, templates_key: str) -> tupl
 
 def _ledger(table: dict, root: Path) -> Path:
     path = _ledger_path(table, root)
+    if link := stored_link(root, Path.cwd() / path):
+        raise ConfigError(f"the ledger {path} passes {link}, a link git stores")
     relative = within(root, path)
     if relative is not None and not _ignored_ledger(root, relative):
         raise ConfigError(f"the ledger {path} lies inside the repository, so it must be a path git ignores, with its -wal, -shm and -journal files")
@@ -264,10 +270,41 @@ def within(root: Path, path: Path) -> str | None:
         itself, that is the root's own directory under another spelling, such
         as another case on a case-insensitive filesystem, counts as the root.
     """
-    real, base = path.resolve(), root.resolve()
+    real, base = Path(os.path.realpath(path)), Path(os.path.realpath(root))
     if real.is_relative_to(base):
         return real.relative_to(base).as_posix()
     return next((real.relative_to(parent).as_posix() for parent in (real, *real.parents) if _same(parent, base)), None)
+
+
+def stored_link(root: Path, path: Path) -> Path | None:
+    """
+    Args:
+        root: the repository root.
+        path: an absolute path, possibly through symbolic links.
+
+    Returns:
+        The first link git stores, in a submodule too, on the way to its
+        file, or None.
+    """
+    return next((link for link in _links(path) if inside(root, link.parent) and stores_link(root, link)), None)
+
+
+def _links(path: Path) -> Iterator[Path]:
+    """
+    Args:
+        path: a path, possibly through symbolic links.
+
+    Returns:
+        Each link the kernel passes on the way to its file once every missing
+        folder is there, named without `..`, up to the number it follows.
+    """
+    for _ in range(LINKS):
+        steps = ((step, Path(os.path.normpath(step))) for step in (*reversed(path.parents), path))
+        step, link = next((pair for pair in steps if pair[1].is_symlink()), (None, None))
+        if link is None:
+            return
+        yield link
+        path = link.parent / os.readlink(link) / path.relative_to(step)
 
 
 def _same(one: Path, other: Path) -> bool:
@@ -285,7 +322,7 @@ def _relative(root: Path, text: str) -> str | None:
             if _same(base, root) and (".." not in path.relative_to(base).parts or all(inside(root, step) for step in steps if step.is_relative_to(base))):
                 return path.relative_to(base).as_posix()
         return within(root, path)
-    except (OSError, RuntimeError):
+    except OSError:
         return None
 
 

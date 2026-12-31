@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import warnings
 from typing import NamedTuple
 
 IMPORT_PATH_NAMES = (
@@ -92,7 +93,9 @@ def facts_of(source: bytes) -> Facts | None:
         parsed once, however many files and trees hold them.
     """
     try:
-        tree = ast.parse(source)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
     return Facts.of(tree, source)

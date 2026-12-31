@@ -19,7 +19,9 @@ def test_links():
 
 READ = '    assert (ROOT / "build/out/pointer.yml").read_text()\n    (ROOT / "build/current.yml").unlink()\n    (ROOT / "build/out").unlink()\n'
 GONE = {READ: "", READ + '    (ROOT / "build/out").symlink_to("../tests")\n': " tests/**"}
-MOVED = Path(__file__).with_name("_moved_link.py")
+SAMPLES = Path(__file__).parent / "samples"
+MOVED = SAMPLES / "_moved_link.py"
+REPLACED = SAMPLES / "_replaced_folder.py"
 
 
 class DiskAfterTheRunTest(TestCase):
@@ -44,6 +46,12 @@ class DiskAfterTheRunTest(TestCase):
                 repo.commit("stored link")
                 with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
                     self.assertEqual(repo.run("observe", "--suite", "unit")[1], f"tests/test_links.py: covers: data/a.yml data/b.yml data/pointer.yml{wider}\n")
+
+    def test_a_file_read_past_a_folder_that_is_a_link_after_the_run_is_an_input(self):
+        repo = self.repo({".gitignore": ".ledger/\nbuild/\n__pycache__/\n", "lib/deep/er/keep.txt": "", "tests/test_step.py": REPLACED.read_text()})
+        with mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}):
+            proposed = repo.run("observe", "--suite", "unit")[1].split()
+        self.assertLessEqual({"data/a.yml", "data/b.yml"}, set(proposed))
 
     def assert_observed(self, header, argv, expected):
         repo = self.repo({"other/a.yml": "o: 1\n", "tests/test_link.py": header + MOVED.read_text()})
