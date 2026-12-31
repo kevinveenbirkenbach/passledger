@@ -17,15 +17,25 @@ SQL = {
 class Ledger:
     """
     Args:
-        path: the SQLite file; its directory is created on first use.
+        path: the SQLite file; its directory is created on first use; a
+            database that holds something but no table `passes`, or a view
+            `failures`, is another program's, so it gets no table and raises
+            sqlite3.DatabaseError.
     """
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=60)
+        if self._foreign():
+            self.close()
+            raise sqlite3.DatabaseError(f"{path} is a database, but no ledger of passledger")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(SQL["passes_table"])
         self.db.execute(SQL["failures_table"])
+
+    def _foreign(self) -> bool:
+        kinds = {name: kind for kind, name in self.db.execute(SQL["contents"])}
+        return bool(kinds) and (kinds.get("passes") != "table" or kinds.get("failures") == "view")
 
     def close(self) -> None:
         self.db.close()

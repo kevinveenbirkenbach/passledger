@@ -8,14 +8,16 @@ import os
 import re
 import sqlite3
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from subprocess import CalledProcessError
+from typing import NoReturn
 from xml.etree.ElementTree import ParseError
 
 from passledger import __version__
-from passledger.config import Config, ConfigError, load
+from passledger.config import LINKS, Config, ConfigError, inside, load
 from passledger.fingerprint import ALWAYS
-from passledger.gitfs import toplevel
+from passledger.gitfs import stores_link, toplevel
 from passledger.ledger import Ledger
 from passledger.ledger.junit import results
 from passledger.lint import findings
@@ -24,12 +26,20 @@ from passledger.observe.write import write
 from passledger.plan import current, plan
 
 UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\udc80-\udcff]")
-UNSAFE = re.compile(r"(?:^|/)-|^@|::|[\s\x00-\x1f\x7f-\x9f\ud800-\udfff*?\[()]")
+MARKS = r"\u061c\u200e\u200f"
+TURNS = r"\u202a-\u202e\u2066-\u2069"
+CONTROL = re.compile(rf"\A\s*:(?=:)|#(?=#\[)|[\x00-\x1f\x7f-\x9f{MARKS}{TURNS}\ud800-\udfff]")
+BYTES = range(0xDC80, 0xDD00)
+UNSAFE = re.compile(rf"(?:^|/)-|^@|::|[\s\x00-\x1f\x7f-\x9f{TURNS}\ud800-\udfff*?\[()]")
+
+
+def _escaped(match: re.Match[str]) -> str:
+    codes = [code & 0xFF if code in BYTES else code for code in map(ord, match.group())]
+    return "".join(f"\\x{code:02x}" if code <= 0xFF else f"\\u{code:04x}" for code in codes)
 
 
 def _shown(text: str) -> str:
-    return CONTROL.sub(lambda match: f"\\x{ord(match.group()) & 0xFF:02x}", text)
+    return CONTROL.sub(_escaped, text)
 
 
 def _message(exc: Exception) -> str:
@@ -63,6 +73,41 @@ def _scopes(config: Config, args: argparse.Namespace) -> list[str]:
     return sorted(set().union(*(_scope(config.root, args.directory, value) for value in args.paths)))
 
 
+def _links(path: Path) -> Iterator[Path]:
+    """
+    Args:
+        path: a path, possibly through symbolic links.
+
+    Returns:
+        Each link the kernel passes on the way to its file once every missing
+        folder is there, named without `..`, up to the number it follows.
+    """
+    for _ in range(LINKS):
+        steps = ((step, Path(os.path.normpath(step))) for step in (*reversed(path.parents), path))
+        step, link = next((pair for pair in steps if pair[1].is_symlink()), (None, None))
+        if link is None:
+            return
+        yield link
+        path = link.parent / os.readlink(link) / path.relative_to(step)
+
+
+def _write_plan(root: Path, given: Path, selected: dict[str, str]) -> None:
+    """
+    Args:
+        root: the repository root.
+        given: the plan file, whose missing folders are created; a way to it
+            that passes a link git stores, in a submodule too, raises
+            ConfigError.
+        selected: test path to fingerprint.
+    """
+    path = Path.cwd() / given
+    link = next((link for link in _links(path) if inside(root, link.parent) and stores_link(root, link)), None)
+    if link is not None:
+        raise ConfigError(f"the plan {given} passes {link}, a link git stores")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(selected, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def _select(config: Config, args: argparse.Namespace) -> int:
     scope = _scopes(config, args)
     ledger = Ledger(config.ledger)
@@ -76,8 +121,7 @@ def _select(config: Config, args: argparse.Namespace) -> int:
     if unsafe:
         raise ConfigError(f"test paths a runner would split or read as options: {unsafe!r}")
     if args.plan:
-        args.plan.parent.mkdir(parents=True, exist_ok=True)
-        args.plan.write_text(json.dumps(selection.selected, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        _write_plan(config.root, args.plan, selection.selected)
     for test in sorted(selection.selected):
         print(test)
     print(
@@ -184,8 +228,13 @@ def _durations(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        super().error(_shown(message))
+
+
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="passledger", description="Run only the tests whose inputs changed since they last passed.")
+    root = _Parser(prog="passledger", description="Run only the tests whose inputs changed since they last passed.")
     root.add_argument("--version", action="version", version=__version__)
     root.add_argument("-C", dest="directory", type=Path, default=Path.cwd(), help="repository to work in")  # nocheck: clean.default-value -- like git -C, the working directory unless given
     commands = root.add_subparsers(dest="command", required=True)
