@@ -1,5 +1,7 @@
 import os
+import shutil
 import tempfile
+from itertools import product
 from pathlib import Path
 from unittest import TestCase, mock
 
@@ -41,6 +43,24 @@ class LedgerPathTest(TestCase):
                 repo.git("add", "-f", str(stored))
                 repo.commit("ledger")
                 also_found_as(stored, found)
+                code, out, err = repo.run("select", "--suite", "unit")
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("must be a path git ignores", err)
+
+    def test_a_ledger_a_nested_repository_stores_is_refused(self):
+        for folder, stored in product((".ledger", ".Ledger"), ("ledger.sqlite3", "ledger.sqlite3-wal")):
+            with self.subTest(folder=folder, stored=stored):
+                repo, inner = Repo(FILES, CONFIG), Repo({}, CONFIG)
+                self.addCleanup(repo.close)
+                self.addCleanup(inner.close)
+                repo.pass_selected()
+                (repo.root / ".ledger/ledger.sqlite3").rename(inner.root / stored)
+                inner.commit("ledger")
+                shutil.rmtree(repo.root / ".ledger")
+                repo.git("clone", "-q", "--separate-git-dir", "build/inner", str(inner.root), folder)
+                (repo.root / ".ledger").mkdir(exist_ok=True)
+                for name in (".git", stored):
+                    also_found_as(repo.root / folder / name, repo.root / ".ledger" / name)
                 code, out, err = repo.run("select", "--suite", "unit")
                 self.assertEqual((code, out), (2, ""))
                 self.assertIn("must be a path git ignores", err)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import functools
 import hashlib
 import os
@@ -105,52 +104,40 @@ def ignored_paths(root: Path, paths: set[str]) -> set[str]:
     return set().union(*(ignored_paths(root, {path}) for path in paths))
 
 
-def stores_link(root: Path, link: Path) -> bool:
+def stores(root: Path, path: Path, mode: str) -> bool:
     """
     Args:
         root: the repository root.
-        link: the absolute path of a link inside it, without `..` and
-            reached through no other link.
+        path: an absolute path inside it, without `..` and reached through
+            no link, whether something is there or not.
+        mode: the mode git must have stored it with, any if empty.
 
     Returns:
-        Whether git stores this link, under whatever spelling the filesystem
-        finds it by. Every folder above it with a `.git`, up to the root, is
-        asked: git never stores a `.git`, so a stored folder that only looks
-        like a repository is not.
+        Whether git stores the file or link that is there, under whatever
+        spelling the filesystem finds it by. Every folder above it with a
+        `.git`, up to the root, is asked: git never stores a `.git`, so a
+        stored folder that only looks like a repository is not.
     """
-    own, found = environment(root), os.lstat(link)
-    for folder in link.parents:
-        if (folder / ".git").exists() and any(_is_at(folder / path, found) for path in _stored_links(folder, own)):
+    try:
+        found = os.lstat(path)
+    except OSError:
+        return False
+    own = environment(root)
+    for folder in path.parents:
+        if (folder / ".git").exists() and any(_is_at(folder / name, found) for name in _stored(folder, own, mode)):
             return True
         if folder.samefile(root):
             break
     return False
 
 
-def stores_file(root: Path, paths: list[str]) -> bool:
-    """
-    Args:
-        root: the repository root.
-        paths: repository-relative paths, whether something is there or not.
-
-    Returns:
-        Whether git stores a file that is at one of them, under whatever
-        spelling the filesystem finds it by.
-    """
-    found = []
-    for path in paths:
-        with contextlib.suppress(OSError):
-            found.append(os.lstat(root / path))
-    return bool(found) and any(_is_at(root / path, one) for path in _index(root) for one in found)
-
-
-def _stored_links(repository: Path, env: dict[str, str]) -> list[str]:
+def _stored(repository: Path, env: dict[str, str], mode: str) -> list[str]:
     own = {**env, "GIT_DIR": os.fspath(repository / ".git")}
     listed = _quiet(repository, own, "-c", "core.fsmonitor=false", "ls-files", "-s", "-z")
     if listed.returncode != 0:
         raise _unreadable(repository, listed)
     entries = (entry.split("\t", 1) for entry in _z(os.fsdecode(listed.stdout)))
-    return [path for meta, path in entries if meta.startswith(LINK)]
+    return [path for meta, path in entries if meta.startswith(mode)]
 
 
 def _is_at(path: Path, found: os.stat_result) -> bool:
