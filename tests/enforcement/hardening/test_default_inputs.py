@@ -43,6 +43,13 @@ class DefaultInputsTest(unittest.TestCase):
                 self.addCleanup(repo.close)
                 self.assertEqual(repo.run("select", "--suite", "unit")[0], code)
 
+    def test_a_folder_name_turns_no_glob_into_a_regular_expression(self):
+        repo = Repo({"re:web/main.yml": "", "tests/roles/re:web/test_web.py": ""}, CONFIG.replace("roles/{role}/**", "{role}/main.yml"))
+        self.addCleanup(repo.close)
+        code, _, err = repo.run("select", "--suite", "unit")
+        self.assertEqual(code, 2)
+        self.assertIn("regular expression", err)
+
     def test_the_same_rule_passes_once_its_inputs_match_a_file(self):
         self.repo.write({"roles/gone/tasks/main.yml": ""})
         self.assertEqual(self.lint(), (0, []))

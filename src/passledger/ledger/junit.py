@@ -80,7 +80,7 @@ def _relative(file: str, root: Path) -> str | None:
 
 
 def _inside(path: Path, root: Path) -> str | None:
-    real = root.resolve()
+    real = Path(os.path.realpath(root))
     for base in (root, real):
         if path.is_relative_to(base):
             return path.relative_to(base).as_posix()

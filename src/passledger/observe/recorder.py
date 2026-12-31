@@ -140,10 +140,11 @@ class Recorder:
     def _note(self, absolute: str, kind: str) -> None:
         relative = self.frames.relative(absolute)
         ways = list(self.links.ways(absolute))
-        if relative is None and not ways:
-            relative = self.frames.relative(os.path.normpath(absolute))
-        if relative is not None:
-            self._noted(relative, kind)
+        direct = os.path.normpath(absolute)
+        plain = direct != absolute and not ways and not (relative and self._linked(relative))
+        for path in dict.fromkeys((relative, self.frames.relative(direct) if plain else None)):
+            if path is not None:
+                self._noted(path, kind)
         for way in ways:
             self._keep(way, kind)
 
