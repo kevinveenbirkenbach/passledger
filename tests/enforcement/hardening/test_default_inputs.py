@@ -36,6 +36,13 @@ class DefaultInputsTest(unittest.TestCase):
     def test_a_default_rule_whose_inputs_match_no_file_fails_its_test(self):
         self.assertEqual(self.lint(), (1, ["tests/roles/gone/test_gone.py"]))
 
+    def test_an_input_field_follows_the_rules_of_a_mirror_field(self):
+        for field, code in (("{role:snake}", 0), ("{role:s}", 2), ("{role!s}", 2)):
+            with self.subTest(field):
+                repo = Repo(FILES, CONFIG.replace("{role}", field))
+                self.addCleanup(repo.close)
+                self.assertEqual(repo.run("select", "--suite", "unit")[0], code)
+
     def test_the_same_rule_passes_once_its_inputs_match_a_file(self):
         self.repo.write({"roles/gone/tasks/main.yml": ""})
         self.assertEqual(self.lint(), (0, []))

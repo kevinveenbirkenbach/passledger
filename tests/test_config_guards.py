@@ -47,6 +47,47 @@ class ConfigGuardTest(TestCase):
         self.assertEqual(code, 2)
         self.assertIn("must be a path git ignores", err)
 
+    def test_a_plan_that_names_half_a_character_is_shown_escaped(self):
+        repo = Repo(FILES, CONFIG)
+        self.addCleanup(repo.close)
+        repo.write({"build/plan.json": '{"\\ud800": "x"}\n'})
+        code, _, err = repo.run("record", "--suite", "unit", "--plan", str(repo.root / "build/plan.json"), str(repo.junit("unit.xml", {})))
+        self.assertEqual(code, 0)
+        self.assertIn("not recorded: \\ud800", err)
+
+    def test_a_test_path_that_turns_the_direction_of_the_text_exits_2(self):
+        repo = Repo(FILES | {"tests/test_\u202ea.py": ""}, CONFIG)
+        self.addCleanup(repo.close)
+        code, out, _ = repo.run("select", "--suite", "unit")
+        self.assertEqual((code, out), (2, ""))
+
+    def test_a_test_path_with_a_mark_of_a_right_to_left_script_is_selected(self):
+        path = "tests/test_\u200f\u05d0.py"
+        repo = Repo(FILES | {path: ""}, CONFIG)
+        self.addCleanup(repo.close)
+        self.assertIn(path, repo.select())
+
+    def test_a_template_field_that_is_more_than_a_group_exits_2(self):
+        cases = (
+            ("{stem:>9}", "neither snake nor pascal"),
+            ("{stem.__doc__}", "stem.__doc__"),
+            ("{stem!r}", "takes no conversion"),
+            ("{stem:{dir}}", "names another field"),
+        )
+        for field, reason in cases:
+            with self.subTest(field):
+                repo = Repo(FILES, CONFIG.replace("test_{stem}.py", f"test_{field}.py"))
+                self.addCleanup(repo.close)
+                code, _, err = repo.run("lint")
+                self.assertEqual(code, 2)
+                self.assertIn(reason, err)
+
+    def test_an_unknown_argument_is_shown_escaped(self):
+        argv = [sys.executable, "-m", "passledger", "select", "--suite", "unit", "-x\n::error::a"]
+        done = subprocess.run(argv, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("-x\\x0a::error::a", done.stderr)
+
     def test_suite_that_is_no_table_exits_2(self):
         repo = Repo(FILES, '[tool.passledger]\nledger = ".ledger/ledger.sqlite3"\nsuite = ["tests/**"]\n')
         self.addCleanup(repo.close)

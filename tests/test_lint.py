@@ -195,6 +195,20 @@ class LintTest(unittest.TestCase):
         code, _ = self.lint({"src/a.py": ""}, config)
         self.assertEqual(code, 2)
 
+    def test_a_name_that_would_steer_the_reader_of_the_output_is_escaped(self):
+        config = MIRROR.replace("tests/**/test_*.py", "**/*.case")
+        shown = {
+            "::error::a.case": "\\x3a:error::a.case",
+            " ::error::b.case": "\\x20\\x3a:error::b.case",
+            "c##[error]c.case": "c\\x23#[error]c.case",
+            "d\u202ed.case": "d\\u202ed.case",
+            "f\u200ff.case": "f\\u200ff.case",
+            "e::e.case": "e::e.case",
+        }
+        code, out = self.lint(dict.fromkeys(shown, "# covers: nowhere.yml\n"), config)
+        self.assertEqual(code, 1)
+        self.assertCountEqual(out, [f"{name}: covers: nowhere.yml matches no file" for name in shown.values()])
+
     def test_linked_test_outside_the_repository_is_not_read(self):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)

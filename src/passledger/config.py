@@ -24,10 +24,18 @@ SUITE_KEYS = frozenset({"name", "tests", "runner-args", "require-covers"})
 
 
 class _NameFormatter(string.Formatter):
+    def get_field(self, field_name: str, args: Sequence[object], kwargs: Mapping[str, object]) -> tuple[object, str]:
+        return self.get_value(field_name, args, kwargs), field_name
+
     def get_value(self, key: int | str, args: Sequence[object], kwargs: Mapping[str, object]) -> object:
         value = super().get_value(key, args, kwargs)
         if value is None:
             raise ValueError(f"the named group {key!r} took no part in the match")
+        return value
+
+    def convert_field(self, value: object, conversion: str | None) -> object:
+        if conversion is not None:
+            raise ValueError(f"a field takes no conversion, got !{conversion}")
         return value
 
     def format_field(self, value: object, format_spec: str) -> str:
@@ -36,7 +44,9 @@ class _NameFormatter(string.Formatter):
             return text.replace("-", "_")
         if format_spec == "pascal":
             return "".join(part.capitalize() for part in re.split(r"[_\-.]", text) if part)
-        return super().format_field(value, format_spec)
+        if format_spec:
+            raise ValueError(f"the format {format_spec!r} is neither snake nor pascal")
+        return text
 
 
 _FORMATTER = _NameFormatter()
@@ -58,7 +68,8 @@ class Rule:
             or nothing when the pattern does not match. A field may carry
             `:snake` (dashes become underscores) or `:pascal` (PascalCase from
             `_`, `-` and `.` separated words). A template the match cannot
-            fill raises `ConfigError`.
+            fill, or a field that carries another format, a conversion such as
+            `!r` or more than a group's name, raises `ConfigError`.
         """
         match = self.pattern.search(path)
         if not match:
@@ -68,6 +79,9 @@ class Rule:
 
 def _fill(template: str, fields: dict[str, str | None]) -> str:
     try:
+        for _, _, spec, _ in _FORMATTER.parse(template):
+            if spec and "{" in spec:
+                raise ValueError(f"the format {spec!r} names another field")
         return _FORMATTER.format(template, **fields)
     except (KeyError, IndexError, AttributeError, TypeError, ValueError) as exc:
         raise ConfigError(f"template {template!r}: {exc!r}") from exc

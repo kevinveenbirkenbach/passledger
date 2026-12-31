@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import subprocess
+import unicodedata
 from collections.abc import Iterator, Set
 from pathlib import Path, PurePosixPath
 
@@ -102,6 +103,41 @@ def ignored_paths(root: Path, paths: set[str]) -> set[str]:
     if len(paths) == 1:
         return set()
     return set().union(*(ignored_paths(root, {path}) for path in paths))
+
+
+def stores_link(root: Path, link: Path) -> bool:
+    """
+    Args:
+        root: the repository root.
+        link: the absolute path of a link inside it, without `..` and
+            reached through no other link.
+
+    Returns:
+        Whether git stores a link there, in any case and Unicode form, since
+        a filesystem may find it by each. Every folder above it with a `.git`,
+        up to the root, is asked: git never stores a `.git`, so a stored
+        folder that only looks like a repository is not.
+    """
+    own = environment(root)
+    for folder in link.parents:
+        if (folder / ".git").exists() and _folded(link.relative_to(folder).as_posix()) in _stored_links(folder, own):
+            return True
+        if folder.samefile(root):
+            break
+    return False
+
+
+def _stored_links(repository: Path, env: dict[str, str]) -> set[str]:
+    own = {**env, "GIT_DIR": os.fspath(repository / ".git")}
+    listed = _quiet(repository, own, "-c", "core.fsmonitor=false", "ls-files", "-s", "-z")
+    if listed.returncode != 0:
+        raise _unreadable(repository, listed)
+    entries = (entry.split("\t", 1) for entry in _z(os.fsdecode(listed.stdout)))
+    return {_folded(path) for meta, path in entries if meta.startswith(LINK)}
+
+
+def _folded(path: str) -> str:
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", path).casefold())
 
 
 def toplevel(start: Path) -> Path:
