@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import os
@@ -124,6 +125,23 @@ def stores_link(root: Path, link: Path) -> bool:
         if folder.samefile(root):
             break
     return False
+
+
+def stores_file(root: Path, paths: list[str]) -> bool:
+    """
+    Args:
+        root: the repository root.
+        paths: repository-relative paths, whether something is there or not.
+
+    Returns:
+        Whether git stores a file that is at one of them, under whatever
+        spelling the filesystem finds it by.
+    """
+    found = []
+    for path in paths:
+        with contextlib.suppress(OSError):
+            found.append(os.lstat(root / path))
+    return bool(found) and any(_is_at(root / path, one) for path in _index(root) for one in found)
 
 
 def _stored_links(repository: Path, env: dict[str, str]) -> list[str]:

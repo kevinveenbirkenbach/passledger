@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import TestCase, mock
 
 from tests._repo import ALL, CONFIG, FILES, Repo
+from tests.enforcement.checkout._spelling import also_found_as
 
 
 class LedgerPathTest(TestCase):
@@ -27,6 +28,22 @@ class LedgerPathTest(TestCase):
                 self.assertEqual((code, out), (2, ""))
                 self.assertIn("a link git stores", err)
                 self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_a_ledger_git_stores_under_another_spelling_is_refused(self):
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            with self.subTest(suffix):
+                repo = Repo(FILES, CONFIG)
+                self.addCleanup(repo.close)
+                repo.pass_selected()
+                stored, found = (repo.root / ".ledger" / f"{name}.sqlite3{suffix}" for name in ("Ledger", "ledger"))
+                found.touch()
+                found.rename(stored)
+                repo.git("add", "-f", str(stored))
+                repo.commit("ledger")
+                also_found_as(stored, found)
+                code, out, err = repo.run("select", "--suite", "unit")
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("must be a path git ignores", err)
 
     def test_a_ledger_behind_a_link_git_does_not_store_opens(self):
         self.assertEqual(self.select(False, CONFIG, {"PASSLEDGER_DB": "build/ledger.sqlite3"})[1].split(), ALL)

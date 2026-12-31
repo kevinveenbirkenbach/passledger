@@ -1,10 +1,10 @@
-import os
 import shutil
 import tempfile
 from pathlib import Path
 from unittest import TestCase
 
 from tests._repo import ALL, CONFIG, FILES, Repo
+from tests.enforcement.checkout._spelling import also_found_as
 
 
 class PlanPathTest(TestCase):
@@ -71,7 +71,7 @@ class PlanPathTest(TestCase):
         for spelled, found in spellings:
             with self.subTest(spelled):
                 self.store(self.repo, spelled, self.outside)
-                os.link(self.repo.root / spelled, self.repo.root / found, follow_symlinks=False)
+                also_found_as(self.repo.root / spelled, self.repo.root / found)
                 self.assert_refused(f"{found}/plan.json")
 
     def test_a_link_in_a_folder_that_looks_like_a_repository_is_refused(self):

@@ -11,7 +11,7 @@ from itertools import groupby, takewhile
 from pathlib import Path
 from typing import NamedTuple
 
-from passledger.gitfs import ignored, stores_link
+from passledger.gitfs import ignored, stores_file, stores_link
 
 LEDGER_ENV = "PASSLEDGER_DB"
 PYTHONPATH = "PYTHONPATH"
@@ -220,7 +220,8 @@ def _ledger_path(table: dict, root: Path) -> Path:
 
 
 def _ignored_ledger(root: Path, relative: str) -> bool:
-    return all(ignored(root, relative + suffix) for suffix in ("", "-wal", "-shm", "-journal"))
+    paths = [relative + suffix for suffix in ("", "-wal", "-shm", "-journal")]
+    return all(ignored(root, path) for path in paths) and not stores_file(root, paths)
 
 
 def _pattern(table: dict, key: str) -> re.Pattern[str] | None:
