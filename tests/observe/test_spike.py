@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from passledger.observe import spike
-from tests.repo import CONFIG, FILES, Repo
+from tests._repo import CONFIG, FILES, Repo
 
 
 class SpikeTest(unittest.TestCase):

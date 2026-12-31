@@ -8,7 +8,7 @@ from passledger.fingerprint import Inputs
 from passledger.imports import ImportGraph
 from passledger.imports.tree import Tree
 from passledger.plan import candidates
-from tests.repo import CONFIG, Repo
+from tests._repo import CONFIG, Repo
 
 FILES = {
     "pkg/__init__.py": "",

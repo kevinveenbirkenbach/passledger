@@ -13,8 +13,8 @@ from passledger.gitfs import (
     ignored_paths,
 )
 from passledger.imports.tree import Tree
+from tests._repo import CONFIG, Repo
 from tests.imports.test_graph import FILES, LINKS, SHARED, SHARED_LINKS
-from tests.repo import CONFIG, Repo
 
 ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = "v0.1.2"

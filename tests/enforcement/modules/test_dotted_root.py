@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from tests.repo import Repo
+from tests._repo import Repo
 
 SOURCE = Path(__file__).resolve().parents[3] / "src"
 CONFIG = """

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from passledger.config import load
-from tests.repo import Repo
+from tests._repo import Repo
 
 BASED = """
 [tool.passledger]

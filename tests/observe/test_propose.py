@@ -10,7 +10,7 @@ from passledger.observe.propose import EVERYTHING, Proposer, reduced, rendered
 from passledger.observe.run import Recording
 from passledger.observe.write import write
 from passledger.patterns import declared, matcher
-from tests.repo import Repo
+from tests._repo import Repo
 
 CONFIG = """
 [tool.passledger]
@@ -40,7 +40,8 @@ class ProposerTest(unittest.TestCase):
         repo = Repo(FILES, CONFIG)
         cls.addClassCleanup(repo.close)
         (repo.root / "alias").symlink_to("data")
-        repo.commit("alias")
+        (repo.root / "away").symlink_to("../gone/../x.yml")
+        repo.commit("links")
         tracked = worktree_blobs(repo.root)
         cls.inputs = Inputs(load(repo.root), Tree(tracked, worktree_links(repo.root, tracked), repo.root, True))
 
@@ -113,6 +114,10 @@ class ProposerTest(unittest.TestCase):
                 self.assertEqual(self.reasons({path: ["stat"]}), {"unresolvable": [path]})
         kept = {"data/../data/none.yml": ["stat"], "alias/../lib/a.py": ["read"], "../outside.txt": ["read"], "data/gone/../new.yml": ["write"]}
         self.assertEqual(self.reasons(kept), {})
+
+    def test_a_link_with_a_parent_step_after_a_missing_folder_outside_the_repository_requires_every_file(self):
+        self.assertEqual(self.reasons({"away": ["stat"]}), {})
+        self.assertIn(EVERYTHING, self.requirements({"away": ["stat"]}))
 
     def test_a_parent_step_out_of_the_repository_requires_nothing(self):
         self.assertEqual(self.requirements({"../outside.txt": ["read"], "data/../../outside": ["list"]}), set())

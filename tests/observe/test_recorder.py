@@ -4,15 +4,15 @@ import sys
 import tempfile
 import threading
 import types
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock, skipIf, skipUnless
 
 from passledger.observe import recorder
 from passledger.observe.frames import Frames
 from passledger.observe.links import Links
 from passledger.observe.probes import CALLS_AUDITED
-from tests.observe.fixtures import (
+from tests._repo import Repo
+from tests.observe._fixtures import (
     CONFIG,
     DATA,
     HEADER,
@@ -21,9 +21,8 @@ from tests.observe.fixtures import (
     observed,
     search_path,
 )
-from tests.repo import Repo
 
-PROGRAMS = Path(__file__).parent / "bin"
+PROGRAMS = Path(__file__).parent / "samples" / "bin"
 PYC = f"__pycache__/config.{sys.implementation.cache_tag}.pyc"
 START = 'sys.audit("passledger.glob", {})'
 END = 'sys.audit("passledger.glob.end")'
@@ -129,7 +128,7 @@ BODIES = {
 }
 
 
-class RecorderTest(unittest.TestCase):
+class RecorderTest(TestCase):
     @classmethod
     def setUpClass(cls):
         folder = library()
@@ -257,12 +256,12 @@ class RecorderTest(unittest.TestCase):
         self.assertGreater(self.observation.ignored["ansible-core libc lookup"], 0)
         self.assertGreater(self.observation.ignored["ansible-core uuid.getnode"], 0)
 
-    @unittest.skipUnless(CALLS_AUDITED, "Python before 3.14 raises no ctypes.call_function for an ordinary call")
+    @skipUnless(CALLS_AUDITED, "Python before 3.14 raises no ctypes.call_function for an ordinary call")
     def test_a_load_only_probe_is_ignored_where_python_audits_foreign_calls(self):
         self.assertEqual(self.proposal("selinux_load"), ["tests/test_selinux_load.py"])
         self.assertGreater(self.observation.ignored["ansible-core libselinux load"], 0)
 
-    @unittest.skipIf(CALLS_AUDITED, "Python 3.14 and later raise ctypes.call_function for an ordinary call")
+    @skipIf(CALLS_AUDITED, "Python 3.14 and later raise ctypes.call_function for an ordinary call")
     def test_a_load_only_probe_counts_where_python_hides_foreign_calls(self):
         self.assertIn("ctypes", self.reasons("selinux_load"))
 
@@ -333,7 +332,7 @@ def _relabelled(function, filename):
     return types.FunctionType(function.__code__.replace(co_filename=filename), function.__globals__)
 
 
-class WrapperFrameTest(unittest.TestCase):
+class WrapperFrameTest(TestCase):
     root = Path(recorder.__file__).resolve().parents[3]
 
     def reasons(self, caller_file):
@@ -351,7 +350,7 @@ class WrapperFrameTest(unittest.TestCase):
         self.assertIn("process", self.reasons(str(self.root / "tests" / "caller.py")))
 
 
-class LinksTest(unittest.TestCase):
+class LinksTest(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.frames = Frames(str(self.root))
@@ -372,7 +371,7 @@ class LinksTest(unittest.TestCase):
         self.assertEqual(list(self.links.ways(f"{self.root}/a/b/link/x.txt")), ["a/c/x.txt"])
 
 
-class ReasonTest(unittest.TestCase):
+class ReasonTest(TestCase):
     def details(self, event, *args):
         observer = recorder.Recorder(str(Path(recorder.__file__).resolve().parents[3]), os.devnull)
         observer._event(event, args, sys._getframe())

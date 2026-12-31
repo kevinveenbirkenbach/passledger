@@ -1,14 +1,13 @@
 import contextlib
 import os
 import tempfile
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger.observe.write import write
 from passledger.patterns import DIRECTIVE, declared
-from tests.observe.fixtures import CONFIG, HEADER, observed, search_path
-from tests.repo import Repo
+from tests._repo import Repo
+from tests.observe._fixtures import CONFIG, HEADER, observed, search_path
 
 NARROW = "# covers: data/a.yml\n"
 READ_A = 'def test_read_a():\n    assert (ROOT / "data" / "a.yml").read_text()\n'
@@ -39,7 +38,7 @@ def fixes(out):
     return found
 
 
-class ObserveCommandTest(unittest.TestCase):
+class ObserveCommandTest(TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}))
         self.repo = Repo(FILES, CONFIG)
@@ -66,7 +65,7 @@ class ObserveCommandTest(unittest.TestCase):
         self.assertEqual(self.repo.run("observe", "--suite", "unit", "--check", "tests/test_narrow_bad.py")[:2], (0, ""))
 
 
-class GlobCheckTest(unittest.TestCase):
+class GlobCheckTest(TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}))
         files = {f"tests/test_{name}.py": f"# covers: {value}\n" + HEADER + GLOB_WALK for name, value in GLOB_COVERS.items()}
@@ -80,7 +79,7 @@ class GlobCheckTest(unittest.TestCase):
         self.assertIn("reads outside its inputs: data/*.yml;", out)
 
 
-class OutsideTest(unittest.TestCase):
+class OutsideTest(TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {"PYTHONPATH": search_path()}))
         self.repo = Repo({"data/a.yml": "a: 1\n", "tests/test_wide.py": HEADER + READ_A}, CONFIG)
@@ -104,7 +103,7 @@ class OutsideTest(unittest.TestCase):
         self.assertEqual(result.reasons, {})
 
 
-class RunnerArgumentsTest(unittest.TestCase):
+class RunnerArgumentsTest(TestCase):
     def repo(self, value):
         repo = Repo({"data/a.yml": "a: 1\n", "tests/test_wide.py": HEADER + READ_A}, CONFIG.replace('["-q"]', value))
         self.addCleanup(repo.close)
@@ -124,7 +123,7 @@ class RunnerArgumentsTest(unittest.TestCase):
         self.assertIn("no calls", result.reasons)
 
 
-class SessionEndTest(unittest.TestCase):
+class SessionEndTest(TestCase):
     def result(self, conftest):
         repo = Repo({"data/a.yml": "a: 1\n", "data/b.yml": "b: 1\n", "tests/test_wide.py": HEADER + READ_A, "tests/conftest.py": conftest}, CONFIG)
         self.addCleanup(repo.close)

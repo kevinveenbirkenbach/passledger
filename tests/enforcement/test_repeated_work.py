@@ -2,10 +2,9 @@ import ast
 import gc
 import os
 import tempfile
-import unittest
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger import gitfs, lint, patterns
 from passledger.config import ConfigError
@@ -13,7 +12,7 @@ from passledger.gitfs import worktree_links
 from passledger.imports import ImportGraph
 from passledger.imports.facts import Facts
 from passledger.imports.tree import Tree
-from tests.repo import CONFIG, Repo
+from tests._repo import CONFIG, Repo
 
 
 def counted(owner, name, key):
@@ -35,7 +34,7 @@ def counted(owner, name, key):
     return mock.patch.object(owner, name, call), calls
 
 
-class GraphTest(unittest.TestCase):
+class GraphTest(TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -133,7 +132,7 @@ class GraphTest(unittest.TestCase):
             self.assertEqual(graph._submodule("vendor/sub/deep/x.py"), {"vendor/sub"})
 
 
-class FactsTest(unittest.TestCase):
+class FactsTest(TestCase):
     def test_a_syntax_tree_is_walked_once(self):
         visits = []
 
@@ -157,7 +156,7 @@ class FactsTest(unittest.TestCase):
         self.assertEqual([name for name, search in searches.items() if search.called], [])
 
 
-class RunTest(unittest.TestCase):
+class RunTest(TestCase):
     def repo(self, files, config):
         repo = Repo(files, config)
         self.addCleanup(repo.close)

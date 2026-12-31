@@ -1,7 +1,7 @@
 import unittest
 
+from tests._repo import Repo
 from tests.enforcement.modules import CONFIG, TEST
-from tests.repo import Repo
 
 FILES = {
     "a/ns/x.py": "",

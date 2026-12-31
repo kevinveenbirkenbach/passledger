@@ -8,7 +8,7 @@ from pathlib import Path
 import passledger
 from passledger.config import load
 from passledger.observe.session import Observation, observe
-from tests.repo import Repo
+from tests._repo import Repo
 
 CONFIG = """
 [tool.passledger]

@@ -1,9 +1,8 @@
 import os
 import subprocess
 import tempfile
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger.gitfs import (
     HASH_BATCH,
@@ -15,7 +14,7 @@ from passledger.gitfs import (
     worktree_blobs,
 )
 from passledger.imports.tree import Tree
-from tests.repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
+from tests._repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
 
 LINKS = {
     "lib": "util",
@@ -34,7 +33,7 @@ LINKS = {
 FILES = ["util/mod.py", "real/impl.py", "deep/er/keep.txt", "deep/impl.py", "impl.py", "b/keep.txt", *LINKS]
 
 
-class TreeTest(unittest.TestCase):
+class TreeTest(TestCase):
     def setUp(self):
         self.tree = Tree(dict.fromkeys(FILES, "blob"), LINKS, Path("/srv/repo"), True)
 
@@ -122,7 +121,7 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(self.tree.inputs({"loop"}), set(FILES))
 
 
-class WorktreeBlobsTest(unittest.TestCase):
+class WorktreeBlobsTest(TestCase):
     def test_a_submodule_counts_by_its_checked_out_commit(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)
         self.addCleanup(repo.close)
@@ -313,7 +312,7 @@ class WorktreeBlobsTest(unittest.TestCase):
                 self.assertNotEqual(blobs[name], blobs["a.py"])
 
 
-class IgnoredPathsTest(unittest.TestCase):
+class IgnoredPathsTest(TestCase):
     def test_a_path_git_refuses_counts_as_not_ignored_and_spares_the_others(self):
         repo = Repo({"a.py": "A = 1\n"}, CONFIG)
         self.addCleanup(repo.close)

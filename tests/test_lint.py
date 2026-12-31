@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.repo import CONFIG, Repo
+from tests._repo import CONFIG, Repo
 
 MIRROR = CONFIG.replace("(?P<stem>[^/]+)", "(?P<stem>(?!__init__)[^/]+)").replace('global = ["conftest.py"]\n', "")
 

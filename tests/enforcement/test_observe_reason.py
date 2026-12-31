@@ -1,9 +1,8 @@
 import os
-import unittest
-from unittest import mock
+from unittest import TestCase, mock
 
-from tests.observe.fixtures import CONFIG, HEADER, observed, search_path
-from tests.repo import Repo
+from tests._repo import Repo
+from tests.observe._fixtures import CONFIG, HEADER, observed, search_path
 
 READ = 'def test_read():\n    assert (ROOT / "data" / "a.yml").read_text()\n'
 FILES = {
@@ -13,7 +12,7 @@ FILES = {
 }
 
 
-class ObserveReasonTest(unittest.TestCase):
+class ObserveReasonTest(TestCase):
     def test_observe_passes_over_a_test_file_whose_covers_line_gives_a_reason(self):
         repo = Repo(FILES, CONFIG)
         self.addCleanup(repo.close)

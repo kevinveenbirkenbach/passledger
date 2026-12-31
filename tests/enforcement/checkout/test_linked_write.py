@@ -1,10 +1,9 @@
 import os
-import unittest
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger.patterns import declared
-from tests.observe.fixtures import CONFIG, HEADER, search_path
-from tests.repo import Repo
+from tests._repo import Repo
+from tests.observe._fixtures import CONFIG, HEADER, search_path
 
 READS = HEADER + 'def test_beside():\n    assert (pathlib.Path(__file__).parent / "data.txt").read_text()\n'
 STARTS = 'import subprocess\n\n\ndef test_process():\n    if "/a/" in __file__:\n        subprocess.run(["true"], check=True)\n'
@@ -13,7 +12,7 @@ STARTS = 'import subprocess\n\n\ndef test_process():\n    if "/a/" in __file__:\
 NARROW = "[[tool.passledger.default]]\ntest = '^tests/a/'\ninputs = [\"tests/a/**\"]\n\n[[tool.passledger.default]]"
 
 
-class LinkedWriteTest(unittest.TestCase):
+class LinkedWriteTest(TestCase):
     def write(self, body, config):
         files = {"tests/a/data.txt": "a\n", "tests/b/data.txt": "b\n", "tests/b/test_target.py": body}
         repo = Repo(files, config)

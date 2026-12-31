@@ -2,18 +2,17 @@ import functools
 import os
 import shutil
 import subprocess
-import unittest
-from unittest import mock
+from unittest import TestCase, mock
 
 from passledger import gitfs
-from tests.repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
+from tests._repo import CONFIG, GIT_ENV, LOCAL_GIT_ENV, Repo
 
 BASE = CONFIG.replace("python-roots", 'base = "main"\nbase-proof = "true"\npython-roots')
 FILES = {"conftest.py": "", "tests/test_a.py": "# covers: vendor/**\n"}
 TEST = ["tests/test_a.py"]
 
 
-class NestedSubmoduleTest(unittest.TestCase):
+class NestedSubmoduleTest(TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict("os.environ", GIT_ALLOW_PROTOCOL="file"))
         inner, outer = (Repo({"s.txt": "one\n"}, CONFIG) for _ in range(2))

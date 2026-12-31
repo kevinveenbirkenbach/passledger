@@ -1,5 +1,6 @@
 import codecs
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from unittest import TestCase, mock
@@ -7,20 +8,7 @@ from unittest import TestCase, mock
 from passledger.config import ConfigError
 from passledger.patterns import declared, matcher, matching, select, text
 
-SOURCE = """<?php
-// covers: src/a.php
-#   covers: re:^vars/.*\\.yml$
--- covers: db/schema.sql
-; covers: conf.ini
- * covers: lib/*.js
-{# covers: templates/x.j2 #}
-<!-- covers: docs/**/*.md -->
-{# covers: templates/y.j2#}
-<!-- covers: docs/x.md-->
-/* covers: src/b.c*/
-// covers: re:^a/.*/
-$text = "no covers: here";
-"""
+COMMENT_PREFIXES = Path(__file__).parent / "observe" / "samples" / "comment_prefixes.txt"
 SEPARATORS = ("\N{LINE SEPARATOR}", "\N{PARAGRAPH SEPARATOR}", "\x85", "\x0b", "\x0c", "\x1c")
 
 
@@ -73,7 +61,7 @@ class DeclaredTest(TestCase):
     def test_every_comment_prefix_and_no_closer(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "XTest.php"
-            path.write_text(SOURCE, encoding="utf-8")
+            shutil.copyfile(COMMENT_PREFIXES, path)
             self.assertEqual(
                 declared(path),
                 [

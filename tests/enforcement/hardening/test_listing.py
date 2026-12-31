@@ -3,7 +3,7 @@ import os
 import unittest
 
 from passledger.fingerprint import ALWAYS
-from tests.repo import Repo
+from tests._repo import Repo
 
 CONFIG = """
 [tool.passledger]

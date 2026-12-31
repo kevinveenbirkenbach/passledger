@@ -1,15 +1,14 @@
 import os
-import unittest
-from unittest import mock
+from unittest import TestCase, mock
 
-from tests.repo import CONFIG, GIT_ENV, Repo
+from tests._repo import CONFIG, GIT_ENV, Repo
 
 POINTER = "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 3\n"
 BASE = CONFIG.replace("python-roots", 'base = "main"\nbase-proof = "true"\npython-roots')
 FILES = {"conftest.py": "", "tests/test_a.py": "# covers: data/**\n", ".gitattributes": "data/*.bin filter=lfs\n"}
 
 
-class LfsPointerTest(unittest.TestCase):
+class LfsPointerTest(TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, GIT_ENV))
 

@@ -1,6 +1,6 @@
 import unittest
 
-from tests.repo import CONFIG, Repo
+from tests._repo import CONFIG, Repo
 
 FILES = {"conftest.py": "", "shared/check.py": "", "tests/unit/test_plain.py": ""}
 LINKED = "tests/unit/test_linked.py"

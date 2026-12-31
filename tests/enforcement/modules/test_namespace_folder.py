@@ -5,8 +5,8 @@ from pathlib import Path
 from unittest import TestCase, mock
 
 from passledger.imports.entries import in_library
+from tests._repo import Repo
 from tests.enforcement.modules import BASE, CONFIG, TEST
-from tests.repo import Repo
 
 GUARDED = "try:\n    {statement}\nexcept ImportError:\n    pass\n"
 APPEARING = {
