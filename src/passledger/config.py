@@ -11,7 +11,7 @@ from itertools import groupby, takewhile
 from pathlib import Path
 from typing import NamedTuple
 
-from passledger.gitfs import ignored, stores_link
+from passledger.gitfs import LINK, ignored, stores
 
 LEDGER_ENV = "PASSLEDGER_DB"
 PYTHONPATH = "PYTHONPATH"
@@ -220,7 +220,8 @@ def _ledger_path(table: dict, root: Path) -> Path:
 
 
 def _ignored_ledger(root: Path, relative: str) -> bool:
-    return all(ignored(root, relative + suffix) for suffix in ("", "-wal", "-shm", "-journal"))
+    paths = [relative + suffix for suffix in ("", "-wal", "-shm", "-journal")]
+    return all(ignored(root, path) for path in paths) and not any(stores(root, root / path, "") for path in paths)
 
 
 def _pattern(table: dict, key: str) -> re.Pattern[str] | None:
@@ -286,7 +287,7 @@ def stored_link(root: Path, path: Path) -> Path | None:
         The first link git stores, in a submodule too, on the way to its
         file, or None.
     """
-    return next((link for link in _links(path) if inside(root, link.parent) and stores_link(root, link)), None)
+    return next((link for link in _links(path) if inside(root, link.parent) and stores(root, link, LINK)), None)
 
 
 def _links(path: Path) -> Iterator[Path]:

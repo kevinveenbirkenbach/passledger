@@ -28,18 +28,16 @@ class Links:
 
         Yields:
             The repository-relative path the way goes on with, each time it
-            enters the repository from outside or follows a link into it, so
-            the file reached stays known when a link is gone later; nothing
-            for a path that passes no link.
+            enters the repository from outside, follows a link into it or has
+            left a folder by `..`, so the file reached stays known when a link
+            or folder is gone later; nothing for a path that passes no link.
         """
         relative = self.frames.relative(absolute)
         inside = relative is not None
         held: list[str] = []
-        last = 0 if inside else None
         for hops, way in self._walk(self.root if inside else "/", steps(relative if inside else absolute)):
-            if way is not None and last != hops:
+            if way is not None and way != relative:
                 held.append(way)
-            last = None if way is None else hops
             if hops:
                 yield from held
                 held.clear()

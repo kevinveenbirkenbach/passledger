@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import TestCase
 
 from tests._repo import ALL, CONFIG, FILES, Repo
+from tests.enforcement.checkout._spelling import also_found_as
 
 
 class PlanPathTest(TestCase):
@@ -65,11 +66,12 @@ class PlanPathTest(TestCase):
         self.repo.git("init", "-q", "inner")
         self.assert_refused("inner/out/plan.json")
 
-    def test_a_link_stored_in_another_spelling_is_refused(self):
-        for spelled, found in (("Out", "out"), ("\u00dcber", "u\u0308ber"), ("\u1fb7", "\u03b1\u0345\u0342"), ("bu\u200cild", "build")):
+    def test_a_link_the_filesystem_finds_by_another_spelling_is_refused(self):
+        spellings = (("Out", "out"), ("\u00dcber", "u\u0308ber"), ("\u1fb7", "\u03b1\u0345\u0342"), ("bu\u200cild", "build"), ("pl\u00adan", "plan"))
+        for spelled, found in spellings:
             with self.subTest(spelled):
                 self.store(self.repo, spelled, self.outside)
-                (self.repo.root / spelled).rename(self.repo.root / found)
+                also_found_as(self.repo.root / spelled, self.repo.root / found)
                 self.assert_refused(f"{found}/plan.json")
 
     def test_a_link_in_a_folder_that_looks_like_a_repository_is_refused(self):
