@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.7.0] - 2027-01-01
+
+Changed:
+
+- Config: a rule field takes *:snake*, *:pascal* or no format
+- Config: a glob that a match turns into a regular expression exits 2
+- Select: *--plan* exits 2 when its way passes a link git stores
+- Select: a test path that forces the direction of text exits 2
+- Ledger: a path that passes a link git stores exits 2
+- Ledger: so does a file git stores, under any spelling
+- Ledger: a database with content but no passes table exits 2
+- Lint: characters that turn or mark the direction are escaped
+- Lint: so is the start of a workflow command, also in error messages
+- CI: the *Quality* workflow is 1.11.0, OpenSSF Scorecard runs weekly
+
+Fixed:
+
+- Select: a moved link on a search path runs the tests that pass it
+- Observe: a file read through a link counts when the link is gone later
+- Observe: so does one read past a folder that a link replaces later
+- Lint: a link to itself is treated alike on every Python version
+
+Upgrade notes:
+
+- *{stem:s}*, *{n:0>3}* and *{stem!s}* in a rule worked and exit 2 now
+- A ledger behind a link git stores worked and exits 2 now
+- A pass from 0.6.1 no longer counts; a proven base still skips tests
+
+Contributors:
+
+- [Kevin Veen-Birkenbach](https://veen.world): checks, links, workflow
+
 ## [0.6.1] - 2026-12-29
 
 Changed:
